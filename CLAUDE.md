@@ -8,7 +8,7 @@ Pipeline para descargar y extraer información de los KID (Documento de Datos Fu
 
 ## Entorno
 
-- Windows, Python 3.14, entorno virtual en `venv/` (no se versiona).
+- Windows, Python 3.14, entorno virtual en `.venv/` (no se versiona).
 - Dependencias en `requirements.txt`. Si añades una librería, añádela ahí.
 - Ejecutar scripts desde la raíz del repo: `python <carpeta>/<script>.py`. Los scripts añaden la raíz al `sys.path` para importar `common`.
 

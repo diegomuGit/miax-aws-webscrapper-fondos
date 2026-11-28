@@ -54,6 +54,8 @@ variable "dias_retencion_logs" {
   default     = 30
 }
 
+# AVISO (fork): rol_despliegue y bucket_estado son recursos de la cuenta del profesor.
+# Para desplegar en otra cuenta, cambiarlos aquí y en el backend de versions.tf.
 variable "rol_despliegue" {
   description = "Rol de IAM (creado fuera de este proyecto) que asume GitHub Actions por OIDC para aplicar Terraform."
   type        = string

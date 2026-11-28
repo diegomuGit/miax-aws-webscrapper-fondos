@@ -8,6 +8,21 @@ El pipeline tiene tres etapas y todas leen y escriben en **Amazon S3** (bucket `
 2. Convierte los PDF a Markdown.
 3. Extrae los datos del KID con un LLM y los guarda en JSON.
 
+> [!WARNING]
+> **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos).** La infraestructura (`terraform/`) y el despliegue (`.github/workflows/deploy.yaml`) vienen del repositorio original y apuntan a **la cuenta de AWS del profesor**, no a la nuestra:
+>
+> - Cuenta AWS `823028065899` y rol de GitHub Actions `miax-github-deploy` (fijados en `deploy.yaml`).
+> - Estado de Terraform en el bucket `miax-adrian-pascua-wrkogph098767812` (`terraform/versions.tf` y `terraform/variables.tf`).
+> - Recursos compartidos del curso: bucket `curso-miax-pipeline-fondos`, repositorios ECR `*-miax-14` y Lambdas `pipeline-fondos-*`.
+>
+> En consecuencia:
+>
+> - **Cada push a `main` de este fork lanza el workflow `Deploy`, que fallará** al no poder asumir el rol de otra cuenta. Es esperado y no rompe nada.
+> - **No ejecutar `terraform apply` (ni `plan` contra el backend) con credenciales propias** sin cambiar antes el backend, el bucket de estado, el rol y los nombres de recursos. Si se aplica tal cual, o falla por permisos o intenta modificar recursos compartidos del curso.
+> - Lo que sí funciona sin cambios es la ejecución **en local** de las tres etapas (`python <carpeta>/<script>.py`) con credenciales que tengan acceso al bucket.
+>
+> Para desplegar en una cuenta propia hay que adaptar, como mínimo, `role-to-assume` en `deploy.yaml`, el bloque `backend "s3"` de `versions.tf`, las variables `bucket`, `bucket_estado` y `rol_despliegue`, y los nombres de `terraform/etapas.tf`.
+
 ### Estructura del bucket
 
 Cada etapa tiene su carpeta raíz y dentro mantiene la misma ruta `<gestora>/<AAAAMMDD>/<slug>_<tipo>`:

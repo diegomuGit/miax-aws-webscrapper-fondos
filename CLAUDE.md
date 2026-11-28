@@ -15,10 +15,11 @@ Pipeline para descargar y extraer información de los KID (Documento de Datos Fu
 ## Estructura
 
 - `common/almacenamiento_s3.py`: código compartido (rutas del bucket, lectura/escritura en S3). Todo acceso a S3 pasa por aquí.
-- `webscrapper/descargar_kids_bestinver.py`: etapa 1, scraping de los PDFs de Bestinver (datos fundamentales y ficha del fondo).
+- `webscrapper/scraping.py`: código común de los scrapers de la etapa 1 (HTTP, `normalizar`, `subir_documentos`, `ejecutar_main`).
+- `webscrapper/descargar_kids_<gestora>.py`: etapa 1, un script por gestora (`bestinver`, `azvalor`) con su URL, XPath y `DOCUMENTOS_OBJETIVO`; el KID se guarda siempre con el tipo `datos_fundamentales` y la ficha con `ficha_fondo`.
 - `pdf_markdown/pdf_a_markdown.py`: etapa 2, conversión de PDF a Markdown.
 - `structured_output/extractor_kid.py`: etapa 3, extracción de datos del KID con un LLM.
-- Lambda: cada carpeta de etapa tiene `Dockerfile` (se construye desde la raíz: `docker build -f <carpeta>/Dockerfile .`), `requirements.txt` propio y `app.py` con el `handler`, que llama directamente a la función de la etapa (`descargar_documentos`, `convertir_pdfs`, `extraer_kids`). Cada script mantiene esa lógica en una función con parámetros que devuelve un resumen (dict serializable a JSON), y `main()` solo hace el argparse y la llama. Los errores que paran una etapa se lanzan como `alm.ErrorEtapa` (no `SystemExit`). Las etapas se encadenan: el resumen siempre incluye `bucket`, `prefijo`, `fecha`, `claves` (claves de S3 que deja listas para la siguiente) y `fallos`, cada etapa acepta `claves` de la anterior como entrada, y el `handler` lee el evento con `alm.evento_lambda(event)`. El workflow `.github/workflows/deploy_lambda.yaml` despliega en ECR y Lambda solo las etapas cuya carpeta cambia en el push (todas si cambia `common/`); una etapa nueva se añade a la variable `ETAPAS` del job `cambios`. Si una etapa añade un parámetro, añádelo a la función, al argparse y al `handler`; si añade una librería, también al `requirements.txt` de la etapa.
+- Lambda: cada carpeta de etapa tiene `Dockerfile` (se construye desde la raíz: `docker build -f <carpeta>/Dockerfile .`), `requirements.txt` propio y `app.py` con el `handler`, que llama directamente a la función de la etapa (`descargar_documentos`, `convertir_pdfs`, `extraer_kids`). En la etapa 1 el handler elige el scraper con la clave `gestora` del evento (registro `GESTORAS` en `webscrapper/app.py`; una invocación = una gestora). Cada script mantiene esa lógica en una función con parámetros que devuelve un resumen (dict serializable a JSON), y `main()` solo hace el argparse y la llama. Los errores que paran una etapa se lanzan como `alm.ErrorEtapa` (no `SystemExit`). Las etapas se encadenan: el resumen siempre incluye `bucket`, `prefijo`, `fecha`, `claves` (claves de S3 que deja listas para la siguiente) y `fallos`, cada etapa acepta `claves` de la anterior como entrada, y el `handler` lee el evento con `alm.evento_lambda(event)`. El workflow `.github/workflows/deploy_lambda.yaml` despliega en ECR y Lambda solo las etapas cuya carpeta cambia en el push (todas si cambia `common/`); una etapa nueva se añade a la variable `ETAPAS` del job `cambios`. Si una etapa añade un parámetro, añádelo a la función, al argparse y al `handler`; si añade una librería, también al `requirements.txt` de la etapa.
 - Almacenamiento: los PDFs se suben a S3, bucket `curso-miax-pipeline-fondos`, con claves `download/<gestora>/<AAAAMMDD>/<slug>_<tipo>.pdf`; los Markdown van a `markdown/...` (`.md`) y los JSON extraídos a `extraction/...` (`.json`), con la misma ruta (`boto3`, credenciales estándar de AWS). `descargas/` queda en `.gitignore` por si se guarda algo en local.
 
 ## Convenciones
@@ -32,7 +33,7 @@ Pipeline para descargar y extraer información de los KID (Documento de Datos Fu
   - sube los ficheros a S3 y acepta `--bucket`, `--prefijo` (por defecto, la gestora) y `--fecha` (AAAAMMDD, por defecto hoy);
   - nombra los ficheros `<slug-del-fondo>_<tipo>.pdf`;
   - termina con un resumen de subidas y fallos.
-- Una nueva gestora va en su propio script `webscrapper/descargar_kids_<gestora>.py` y se documenta en el README como una sección nueva.
+- Una nueva gestora va en su propio script `webscrapper/descargar_kids_<gestora>.py` (solo lo específico de su web; lo común se reutiliza de `scraping.py`), se registra en `GESTORAS` de `webscrapper/app.py` y se documenta en el README como una sección nueva.
 
 ## Al terminar un cambio
 

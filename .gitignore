@@ -224,3 +224,6 @@ __marimo__/
 
 # PDFs descargados
 descargas/
+
+# Enunciado de la práctica (documento local, no se versiona)
+Practica_KID_AWS*.docx

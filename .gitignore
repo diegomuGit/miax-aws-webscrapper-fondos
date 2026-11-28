@@ -225,5 +225,13 @@ __marimo__/
 # PDFs descargados
 descargas/
 
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfplan
+terraform/imagenes.auto.tfvars.json
+terraform/.terraform.lock.hcl
+
 # Enunciado de la práctica (documento local, no se versiona)
 Practica_KID_AWS*.docx

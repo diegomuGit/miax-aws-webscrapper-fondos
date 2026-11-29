@@ -3,7 +3,7 @@
 locals {
   etapas = {
     webscrapper = {
-      repositorio = "webscrapper-miax-14"
+      repositorio = "pipeline-fondos-webscrapper"
       funcion     = "pipeline-fondos-descarga"
       descripcion = "Etapa 1: descarga los PDF de los fondos de Bestinver a download/"
       memoria     = 256
@@ -14,7 +14,7 @@ locals {
       usa_llm = false
     }
     pdf_markdown = {
-      repositorio = "pdf-to-markdown-miax-14"
+      repositorio = "pipeline-fondos-pdf-to-markdown"
       funcion     = "pipeline-fondos-markdown"
       descripcion = "Etapa 2: convierte los PDF de download/ a Markdown en markdown/ (con OCR)"
       memoria     = 3008
@@ -24,7 +24,7 @@ locals {
       usa_llm     = false
     }
     structured_output = {
-      repositorio = "structured-output-miax-14"
+      repositorio = "pipeline-fondos-structured-output"
       funcion     = "pipeline-fondos-extraccion"
       descripcion = "Etapa 3: extrae con un LLM de Bedrock los datos de los KID de markdown/ a extraction/"
       memoria     = 512

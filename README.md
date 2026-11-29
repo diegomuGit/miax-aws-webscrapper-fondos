@@ -2,33 +2,25 @@
 
 Proyecto para extraer información de los KID (Documento de Datos Fundamentales) y fichas de fondos de inversión.
 
-El pipeline tiene tres etapas y todas leen y escriben en **Amazon S3** (bucket `curso-miax-pipeline-fondos`):
+El pipeline tiene tres etapas y todas leen y escriben en **Amazon S3** (bucket `pipeline-fondos-datos-336154067472`):
 
 1. Descarga, mediante web scraping, los documentos de los fondos de **Bestinver** y **Azvalor** (PDF).
 2. Convierte los PDF a Markdown.
 3. Extrae los datos del KID con un LLM y los guarda en JSON.
 
-> [!WARNING]
-> **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos).** La infraestructura (`terraform/`) y el despliegue (`.github/workflows/deploy.yaml`) vienen del repositorio original y apuntan a **la cuenta de AWS del profesor**, no a la nuestra:
+> [!IMPORTANT]
+> **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos)**, configurado para desplegarse en nuestra cuenta de AWS (`336154067472`, región `eu-west-3`).
 >
-> - Cuenta AWS `823028065899` y rol de GitHub Actions `miax-github-deploy` (fijados en `deploy.yaml`).
-> - Estado de Terraform en el bucket `miax-adrian-pascua-wrkogph098767812` (`terraform/versions.tf` y `terraform/variables.tf`).
-> - Recursos compartidos del curso: bucket `curso-miax-pipeline-fondos`, repositorios ECR `*-miax-14` y Lambdas `pipeline-fondos-*`.
->
-> En consecuencia:
->
-> - **Cada push a `main` de este fork lanza el workflow `Deploy`, que fallará** al no poder asumir el rol de otra cuenta. Es esperado y no rompe nada.
-> - **No ejecutar `terraform apply` (ni `plan` contra el backend) con credenciales propias** sin cambiar antes el backend, el bucket de estado, el rol y los nombres de recursos. Si se aplica tal cual, o falla por permisos o intenta modificar recursos compartidos del curso.
-> - Lo que sí funciona sin cambios es la ejecución **en local** de las tres etapas (`python <carpeta>/<script>.py`) con credenciales que tengan acceso al bucket.
->
-> Para desplegar en una cuenta propia hay que adaptar, como mínimo, `role-to-assume` en `deploy.yaml`, el bloque `backend "s3"` de `versions.tf`, las variables `bucket`, `bucket_estado` y `rol_despliegue`, y los nombres de `terraform/etapas.tf`.
+> - El bucket de estado y el rol `miax-github-deploy-fondos` se crean fuera de Terraform.
+> - El primer despliegue se hace en local con credenciales de administrador, **antes de fusionar en `main`**. Después, cada push a `main` lanza el workflow `Deploy`.
+> - El rol `miax-github-deploy` pertenece a otro proyecto y el proveedor OIDC es compartido: no deben modificarse desde este repositorio.
 
 ### Estructura del bucket
 
 Cada etapa tiene su carpeta raíz y dentro mantiene la misma ruta `<gestora>/<AAAAMMDD>/<slug>_<tipo>`:
 
 ```
-s3://curso-miax-pipeline-fondos/
+s3://pipeline-fondos-datos-336154067472/
 ├── download/                                    # etapa 1: PDF descargados
 │   ├── bestinver/20261119/bestinfond_datos_fundamentales.pdf
 │   └── azvalor/20261127/azvalor-internacional_datos_fundamentales.pdf
@@ -68,14 +60,14 @@ Dependencias principales: `requests` (peticiones HTTP), `lxml` (parseo HTML y XP
 
 ### Credenciales de AWS
 
-El script usa la cadena de credenciales estándar de AWS: `aws login` / `aws configure`, variables de entorno (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) o un perfil con `AWS_PROFILE`. La cuenta necesita permisos `s3:PutObject`, `s3:GetObject` y `s3:ListBucket` sobre el bucket `curso-miax-pipeline-fondos`.
+El script usa la cadena de credenciales estándar de AWS: `aws login` / `aws configure`, variables de entorno (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) o un perfil con `AWS_PROFILE`. La cuenta necesita permisos `s3:PutObject`, `s3:GetObject` y `s3:ListBucket` sobre el bucket `pipeline-fondos-datos-336154067472`.
 
 ## Etapa 1: descarga de documentos de Bestinver
 
 Script: [`webscrapper/descargar_kids_bestinver.py`](webscrapper/descargar_kids_bestinver.py)
 
 ```bash
-python webscrapper/descargar_kids_bestinver.py                       # sube a s3://curso-miax-pipeline-fondos/download/bestinver/<hoy>/
+python webscrapper/descargar_kids_bestinver.py                       # sube a s3://pipeline-fondos-datos-336154067472/download/bestinver/<hoy>/
 python webscrapper/descargar_kids_bestinver.py --fecha 20261119      # fuerza la carpeta de fecha (AAAAMMDD)
 python webscrapper/descargar_kids_bestinver.py --bucket otro-bucket  # bucket distinto
 python webscrapper/descargar_kids_bestinver.py --prefijo pruebas     # carpeta de gestora distinta dentro de download/
@@ -120,7 +112,7 @@ Las páginas son HTML estático (no necesitan JavaScript), así que basta con `r
 ### Salida
 
 ```
-s3://curso-miax-pipeline-fondos/
+s3://pipeline-fondos-datos-336154067472/
 └── download/
     └── bestinver/
         └── 20261119/
@@ -144,7 +136,7 @@ Cada ejecución guarda los documentos en una carpeta con la fecha (`AAAAMMDD`), 
 Script: [`webscrapper/descargar_kids_azvalor.py`](webscrapper/descargar_kids_azvalor.py)
 
 ```bash
-python webscrapper/descargar_kids_azvalor.py                       # sube a s3://curso-miax-pipeline-fondos/download/azvalor/<hoy>/
+python webscrapper/descargar_kids_azvalor.py                       # sube a s3://pipeline-fondos-datos-336154067472/download/azvalor/<hoy>/
 python webscrapper/descargar_kids_azvalor.py --fecha 20261127      # fuerza la carpeta de fecha (AAAAMMDD)
 python webscrapper/descargar_kids_azvalor.py --prefijo pruebas     # carpeta de gestora distinta dentro de download/
 python webscrapper/descargar_kids_azvalor.py --delay 0.5           # segundos entre peticiones (por defecto 1.0)
@@ -179,7 +171,7 @@ Las páginas son HTML estático: basta con `requests` + `lxml`.
 ### Salida
 
 ```
-s3://curso-miax-pipeline-fondos/
+s3://pipeline-fondos-datos-336154067472/
 └── download/
     └── azvalor/
         └── 20261127/
@@ -246,11 +238,11 @@ Admite también `--bucket` y `--prefijo`. Formato del JSON:
 
 Cada etapa se empaqueta en su propia imagen Docker y se despliega como una función Lambda (la infraestructura se gestiona con Terraform, ver [Infraestructura](#infraestructura-terraform)):
 
-| Etapa | Dockerfile | Función Lambda | Imagen en ECR (`823028065899.dkr.ecr.eu-west-3.amazonaws.com/...`) |
+| Etapa | Dockerfile | Función Lambda | Imagen en ECR (`336154067472.dkr.ecr.eu-west-3.amazonaws.com/...`) |
 |---|---|---|---|
-| 1. Descarga | `webscrapper/Dockerfile` | `pipeline-fondos-descarga` | `webscrapper-miax-14:<sha>` |
-| 2. PDF → Markdown | `pdf_markdown/Dockerfile` | `pipeline-fondos-markdown` | `pdf-to-markdown-miax-14:<sha>` |
-| 3. Extracción | `structured_output/Dockerfile` | `pipeline-fondos-extraccion` | `structured-output-miax-14:<sha>` |
+| 1. Descarga | `webscrapper/Dockerfile` | `pipeline-fondos-descarga` | `pipeline-fondos-webscrapper:<sha>` |
+| 2. PDF → Markdown | `pdf_markdown/Dockerfile` | `pipeline-fondos-markdown` | `pipeline-fondos-pdf-to-markdown:<sha>` |
+| 3. Extracción | `structured_output/Dockerfile` | `pipeline-fondos-extraccion` | `pipeline-fondos-structured-output:<sha>` |
 
 Cada carpeta de etapa contiene:
 
@@ -279,7 +271,7 @@ Los valores por defecto son los mismos que en la línea de comandos. Ejemplos:
 La Lambda devuelve el resumen que devuelve la función. Todas las etapas comparten estas claves (más detalle propio, como `convertidos` y `omitidos` en la etapa 2):
 
 ```jsonc
-{"bucket": "curso-miax-pipeline-fondos", "prefijo": "bestinver", "fecha": "20261119",
+{"bucket": "pipeline-fondos-datos-336154067472", "prefijo": "bestinver", "fecha": "20261119",
  "claves": ["download/bestinver/20261119/bestinfond_datos_fundamentales.pdf", "..."],  // lo que deja listo la etapa
  "fallos": []}
 ```
@@ -324,21 +316,21 @@ Los fallos de documentos sueltos no hacen fallar la invocación (el detalle qued
 
 ## Infraestructura (Terraform)
 
-Toda la infraestructura de AWS (región `eu-west-3`) se define con Terraform en [`terraform/`](terraform/). El estado está en S3 (`s3://miax-adrian-pascua-wrkogph098767812/pipeline-fondos/terraform.tfstate`, con bloqueo por fichero `.tflock`).
+Toda la infraestructura de AWS (región `eu-west-3`) se define con Terraform en [`terraform/`](terraform/). El estado está en S3 (`s3://pipeline-fondos-estado-336154067472/pipeline-fondos/terraform.tfstate`, con bloqueo por fichero `.tflock`).
 
 | Fichero | Recursos |
 |---|---|
 | `etapas.tf` | Lista de etapas: carpeta, repositorio ECR, función Lambda, memoria, timeout y carpetas del bucket que lee y escribe. |
-| `s3.tf` | Bucket `curso-miax-pipeline-fondos` (con `prevent_destroy`) y su bloqueo de acceso público. |
+| `s3.tf` | Bucket `pipeline-fondos-datos-336154067472` (con `prevent_destroy`) y su bloqueo de acceso público. |
 | `ecr.tf` | Un repositorio ECR por etapa, con política de ciclo de vida (se conservan las 10 últimas imágenes). |
 | `lambda.tf` | Las tres funciones Lambda de tipo imagen y sus grupos de logs (retención de 30 días). |
 | `iam.tf` | Un rol por Lambda con permisos mínimos: `s3:ListBucket` en el bucket, lectura de la carpeta de la etapa anterior, lectura/escritura de la suya y, en la etapa 3, `bedrock:InvokeModel`. |
 | `step_functions.tf` | Máquina de estados `pipeline-fondos` y su rol. |
 | `scheduler.tf` | Schedule mensual que lanza la máquina de estados, y su rol. |
-| `despliegue.tf` | Política `pipeline-fondos-despliegue`, asociada al rol `miax-github-deploy` de GitHub Actions, con los permisos para aplicar este Terraform. |
+| `despliegue.tf` | Política `pipeline-fondos-despliegue`, asociada al rol `miax-github-deploy-fondos` de GitHub Actions, con los permisos para aplicar este Terraform. |
 | `variables.tf`, `outputs.tf` | Variables (región, bucket, programación, paralelismo de la etapa 2, retención de logs...) y salidas. |
 
-El bucket, los repositorios ECR, las Lambdas, sus grupos de logs y el schedule se crearon antes a mano y se importaron al estado de Terraform. El proveedor OIDC de GitHub y el rol `miax-github-deploy` se crean fuera de este proyecto (los usan otros repositorios); Terraform solo le asocia la política de despliegue.
+Terraform crea el bucket de datos y los demás recursos del pipeline. El bucket de estado, el proveedor OIDC de GitHub (compartido con otros proyectos) y el rol `miax-github-deploy-fondos` (exclusivo de este) se crean fuera de Terraform, que solo asocia al rol la política de despliegue.
 
 Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15 min (por invocación se convierte un PDF); extracción 512 MB y 15 min.
 
@@ -358,13 +350,13 @@ terraform plan
 terraform apply
 ```
 
-La política `pipeline-fondos-despliegue` (que da al rol `miax-github-deploy` permisos para leer el estado y gestionar IAM) se creó con un primer `apply` en local; si se cambian sus permisos y el workflow deja de tenerlos, hay que volver a aplicarla en local.
+La política `pipeline-fondos-despliegue` (que da al rol `miax-github-deploy-fondos` permisos para leer el estado y gestionar IAM) se crea con el primer `apply` en local; si se cambian sus permisos y el workflow deja de tenerlos, hay que volver a aplicarla en local.
 
-Si se aplica en local con una etiqueta cuya imagen aún no está en ECR, la actualización de la Lambda falla: en ese caso hay que hacer push y dejar que el workflow construya la imagen.
+Si se aplica en local con una etiqueta cuya imagen aún no está en ECR, la actualización de la Lambda falla: en el primer despliegue hay que crear antes los repositorios ECR y subir las imágenes a mano; después, basta con hacer push a `main` y dejar que el workflow las construya.
 
 ### Despliegue (GitHub Actions)
 
-El workflow [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) se ejecuta en cada push a `main` (o a mano con *Run workflow*) y no permite dos ejecuciones a la vez. Se autentica en AWS por OIDC con el rol `miax-github-deploy` y tiene tres jobs:
+El workflow [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) se ejecuta en cada push a `main` (o a mano con *Run workflow*) y no permite dos ejecuciones a la vez. Se autentica en AWS por OIDC con el rol `miax-github-deploy-fondos` y tiene tres jobs:
 
 1. **Preparar** (`preparar`): genera las etiquetas de imagen, aplica solo los repositorios de ECR (`terraform apply -target=aws_ecr_repository.etapa`, para que existan antes de subir imágenes) y comprueba qué etapas no tienen todavía en ECR la imagen con su etiqueta.
 2. **Construir** (`construir`): con una matriz con esas etapas, construye cada imagen (desde la raíz del repo, para poder copiar `common/`) y la sube a ECR. Si todas las imágenes ya existen, no se ejecuta.
@@ -372,7 +364,7 @@ El workflow [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) se 
 
 Por tanto, un cambio en `terraform/` se aplica sin reconstruir imágenes; un cambio en la carpeta de una etapa reconstruye y despliega solo esa etapa; uno en `common/`, todas; y un cambio en otros ficheros (README, `CLAUDE.md`...) termina con un plan sin cambios.
 
-Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapas` (`terraform/etapas.tf`) con la misma clave que la carpeta y, si se encadena, su estado en `terraform/step_functions.tf`.
+Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapas` (`terraform/etapas.tf`) con la misma clave que la carpeta y un repositorio ECR cuyo nombre empiece por `pipeline-fondos-` (el rol de despliegue solo puede gestionar los repositorios con ese prefijo) y, si se encadena, su estado en `terraform/step_functions.tf`.
 
 ## Próximas etapas
 

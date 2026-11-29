@@ -20,7 +20,7 @@ Las credenciales de AWS se toman de la configuración estándar
 (aws configure / aws login, variables de entorno o perfil con AWS_PROFILE).
 
 Uso:
-    python descargar_kids_azvalor.py [--bucket curso-miax-pipeline-fondos]
+    python descargar_kids_azvalor.py [--bucket pipeline-fondos-datos-336154067472]
                                      [--prefijo azvalor] [--fecha AAAAMMDD]
                                      [--delay 1.0]
 """

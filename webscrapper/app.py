@@ -19,7 +19,7 @@ Pensado para lanzarse con un horario de AWS. Admite tres formas de evento:
    Los parámetros, si se quieren, van en "detail".
 
 3. Invocación directa (todas las claves son opcionales):
-       {"gestora": "bestinver", "bucket": "curso-miax-pipeline-fondos", "prefijo": "bestinver",
+       {"gestora": "bestinver", "bucket": "pipeline-fondos-datos-336154067472", "prefijo": "bestinver",
         "fecha": "AAAAMMDD", "delay": 1.0}
    "prefijo" (carpeta dentro de download/) es por defecto el nombre de la gestora.
 

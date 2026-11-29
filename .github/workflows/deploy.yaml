@@ -9,10 +9,8 @@ name: Deploy
 # 3. aplicar:   terraform apply de todo. Solo cambian las Lambdas cuya etiqueta ha cambiado y
 #               cualquier otro recurso modificado en terraform/.
 #
-# AVISO (fork): este workflow viene de Ardark27/pipeline-fondos y asume el rol
-# arn:aws:iam::823028065899:role/miax-github-deploy, que pertenece a la cuenta del profesor
-# y solo confía en el repositorio original. En este fork falla en el paso de credenciales
-# (comportamiento esperado). Para usarlo en otra cuenta, cambiar role-to-assume en los tres jobs.
+# El rol de role-to-assume se crea fuera de Terraform y solo confía en la rama main de este
+# repositorio. Si cambia, hay que actualizarlo en los tres jobs y en rol_despliegue (variables.tf).
 
 on:
   push:
@@ -51,7 +49,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::823028065899:role/miax-github-deploy
+          role-to-assume: arn:aws:iam::336154067472:role/miax-github-deploy-fondos
           aws-region: ${{ env.AWS_REGION }}
 
       - uses: hashicorp/setup-terraform@v3
@@ -102,7 +100,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::823028065899:role/miax-github-deploy
+          role-to-assume: arn:aws:iam::336154067472:role/miax-github-deploy-fondos
           aws-region: ${{ env.AWS_REGION }}
 
       - uses: aws-actions/amazon-ecr-login@v2
@@ -134,7 +132,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::823028065899:role/miax-github-deploy
+          role-to-assume: arn:aws:iam::336154067472:role/miax-github-deploy-fondos
           aws-region: ${{ env.AWS_REGION }}
 
       - uses: hashicorp/setup-terraform@v3

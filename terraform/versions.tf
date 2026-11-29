@@ -8,12 +8,11 @@ terraform {
     }
   }
 
-  # AVISO (fork): este backend es el del repositorio original (cuenta del profesor). No hacer
-  # init/plan/apply con credenciales propias sin cambiarlo; ver el aviso del README.
+
   # El estado vive en S3 (bucket creado fuera de este proyecto). use_lockfile bloquea el
   # estado con un objeto .tflock en el mismo bucket, sin necesidad de DynamoDB.
   backend "s3" {
-    bucket       = "miax-adrian-pascua-wrkogph098767812"
+    bucket       = "pipeline-fondos-estado-336154067472"
     key          = "pipeline-fondos/terraform.tfstate"
     region       = "eu-west-3"
     use_lockfile = true

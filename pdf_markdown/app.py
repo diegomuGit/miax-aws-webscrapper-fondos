@@ -1,7 +1,7 @@
 """Handler de AWS Lambda para la etapa 2 (PDF -> Markdown).
 
 Evento (todas las claves son opcionales):
-    {"bucket": "curso-miax-pipeline-fondos", "prefijo": "bestinver", "fecha": "AAAAMMDD",
+    {"bucket": "pipeline-fondos-datos-336154067472", "prefijo": "bestinver", "fecha": "AAAAMMDD",
      "ficheros": ["bestinfond_datos_fundamentales.pdf"], "ocr": "auto", "idioma": "spa",
      "sobrescribir": false}
     o, en lugar de "ficheros", "claves": ["download/<prefijo>/<fecha>/<slug>_<tipo>.pdf", ...].

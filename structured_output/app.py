@@ -1,7 +1,7 @@
 """Handler de AWS Lambda para la etapa 3 (extracción de datos del KID con un LLM).
 
 Evento (todas las claves son opcionales):
-    {"bucket": "curso-miax-pipeline-fondos", "prefijo": "bestinver", "fecha": "AAAAMMDD",
+    {"bucket": "pipeline-fondos-datos-336154067472", "prefijo": "bestinver", "fecha": "AAAAMMDD",
      "todos": true}
     o, en lugar de "todos", "fondos": ["bestinver-renta", "bestvalue"] (por defecto, bestinfond)
     o "claves": ["markdown/<prefijo>/<fecha>/<slug>_<tipo>.md", ...] (solo se usan los KID).

@@ -18,7 +18,7 @@ from datetime import datetime
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-BUCKET_POR_DEFECTO = "curso-miax-pipeline-fondos"
+BUCKET_POR_DEFECTO = "pipeline-fondos-datos-336154067472"
 PREFIJO_POR_DEFECTO = "bestinver"
 
 CARPETA_DESCARGA = "download"

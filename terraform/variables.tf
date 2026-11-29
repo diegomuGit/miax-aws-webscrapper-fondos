@@ -7,7 +7,7 @@ variable "region" {
 variable "bucket" {
   description = "Bucket de S3 donde leen y escriben todas las etapas (download/, markdown/, extraction/)."
   type        = string
-  default     = "curso-miax-pipeline-fondos"
+  default     = "pipeline-fondos-datos-336154067472"
 }
 
 variable "etiquetas_imagen" {
@@ -54,16 +54,15 @@ variable "dias_retencion_logs" {
   default     = 30
 }
 
-# AVISO (fork): rol_despliegue y bucket_estado son recursos de la cuenta del profesor.
-# Para desplegar en otra cuenta, cambiarlos aquí y en el backend de versions.tf.
+
 variable "rol_despliegue" {
   description = "Rol de IAM (creado fuera de este proyecto) que asume GitHub Actions por OIDC para aplicar Terraform."
   type        = string
-  default     = "miax-github-deploy"
+  default     = "miax-github-deploy-fondos"
 }
 
 variable "bucket_estado" {
   description = "Bucket donde se guarda el estado de Terraform (el mismo que el del backend)."
   type        = string
-  default     = "miax-adrian-pascua-wrkogph098767812"
+  default     = "pipeline-fondos-estado-336154067472"
 }

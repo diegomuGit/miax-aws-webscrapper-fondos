@@ -1,9 +1,9 @@
 # Permisos que necesita GitHub Actions para aplicar este Terraform.
 #
-# El proveedor OIDC de GitHub y el rol miax-github-deploy se crearon fuera de este proyecto
-# (los comparten otros repositorios), así que aquí solo se le añade una política con lo
-# necesario para gestionar los recursos del pipeline. La primera vez se aplica en local con
-# credenciales de administrador; a partir de ahí, el workflow ya tiene estos permisos.
+# El proveedor OIDC de GitHub (compartido con otros proyectos) y el rol de despliegue (exclusivo
+# de este) se crean fuera de Terraform. Aquí solo se añade al rol una política con lo necesario
+# para gestionar los recursos del pipeline. La primera vez se aplica en local con credenciales
+# de administrador; a partir de ahí, el workflow ya tiene estos permisos.
 
 data "aws_iam_role" "despliegue" {
   name = var.rol_despliegue
@@ -38,12 +38,12 @@ data "aws_iam_policy_document" "despliegue" {
     resources = ["*"]
   }
 
-  # Todos los repositorios de la cuenta: una etapa nueva crea su repositorio antes de que esta
-  # política se actualice con su nombre
+  # Solo repositorios pipeline-fondos-*: una etapa nueva debe usar ese prefijo para que el
+  # workflow pueda crear su repositorio antes de que se actualice esta política
   statement {
     sid       = "EcrRepositorios"
     actions   = ["ecr:*"]
-    resources = ["arn:aws:ecr:${var.region}:${local.cuenta}:repository/*"]
+    resources = ["arn:aws:ecr:${var.region}:${local.cuenta}:repository/pipeline-fondos-*"]
   }
 
   statement {

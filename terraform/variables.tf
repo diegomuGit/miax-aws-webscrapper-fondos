@@ -42,6 +42,20 @@ variable "gestora" {
   default     = "bestinver"
 }
 
+variable "gestoras_adicionales" {
+  description = "Otras gestoras programadas y la expresión con la que se lanza el pipeline de cada una."
+  type        = map(string)
+  default = {
+    azvalor = "cron(30 9 15 * ? *)" # media hora después de Bestinver
+  }
+}
+
+variable "version_postgres" {
+  description = "Versión de Aurora PostgreSQL (compatible con Data API y pausa automática)."
+  type        = string
+  default     = "17.7"
+}
+
 variable "pdfs_en_paralelo" {
   description = "Número máximo de PDF que la etapa 2 convierte a la vez (invocaciones simultáneas de su Lambda)."
   type        = number

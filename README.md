@@ -2,11 +2,12 @@
 
 Proyecto para extraer información de los KID (Documento de Datos Fundamentales) y fichas de fondos de inversión.
 
-El pipeline tiene tres etapas y todas leen y escriben en **Amazon S3** (bucket `pipeline-fondos-datos-336154067472`):
+El pipeline tiene cuatro etapas. Las tres primeras guardan sus resultados en **Amazon S3** (bucket `pipeline-fondos-datos-336154067472`) y la última, en **Aurora PostgreSQL**:
 
 1. Descarga, mediante web scraping, los documentos de los fondos de **Bestinver** y **Azvalor** (PDF).
 2. Convierte los PDF a Markdown.
 3. Extrae los datos del KID con un LLM y los guarda en JSON.
+4. Carga los datos en PostgreSQL sin duplicar documentos.
 
 > [!IMPORTANT]
 > **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos)**, configurado para desplegarse en nuestra cuenta de AWS (`336154067472`, región `eu-west-3`).
@@ -39,7 +40,8 @@ webscrapper/descargar_kids_bestinver.py   # etapa 1: descarga de Bestinver
 webscrapper/descargar_kids_azvalor.py     # etapa 1: descarga de Azvalor
 pdf_markdown/pdf_a_markdown.py       # etapa 2: PDF -> Markdown
 structured_output/extractor_kid.py   # etapa 3: extracción del KID
-terraform/                           # infraestructura de AWS (S3, ECR, Lambda, Step Functions, Scheduler, IAM)
+carga_bd/cargar_kids.py              # etapa 4: carga en PostgreSQL
+terraform/                           # infraestructura de AWS (S3, ECR, Lambda, Aurora, Step Functions, Scheduler, IAM)
 .github/workflows/deploy.yaml        # despliegue: imágenes a ECR + terraform apply
 ```
 
@@ -234,6 +236,24 @@ Admite también `--bucket` y `--prefijo`. Formato del JSON:
 }
 ```
 
+## Etapa 4: carga en PostgreSQL
+
+Script: [`carga_bd/cargar_kids.py`](carga_bd/cargar_kids.py)
+
+Carga los JSON de `extraction/<gestora>/<AAAAMMDD>/` en Aurora PostgreSQL con la **RDS Data API**. Lee también el PDF de `download/` para calcular su SHA-256 y recuperar la URL de origen y la fecha de descarga. Si no existen, crea:
+
+- **`kids`**: una fila por documento, con los datos, sus evidencias, la verificación y el origen.
+- **`kids_actuales`** (vista): el KID más reciente de cada ISIN.
+
+**Sin duplicados:** la clave de `kids` es el SHA-256 del PDF (`hash_pdf`), que no depende de lo que extraiga el LLM ni de que el KID tenga fecha. Si el mismo PDF se procesa otra vez, se actualiza su fila y se conservan la primera y la última fecha de descarga. Si la gestora publica un PDF distinto, se guarda como otra versión. Las evidencias sin verificar no impiden la carga.
+
+```bash
+python carga_bd/cargar_kids.py --prefijo azvalor                   # última fecha
+python carga_bd/cargar_kids.py --prefijo azvalor --fecha 20261129  # una fecha concreta
+```
+
+Admite también `--bucket` y `--claves`. En local necesita las variables de entorno `BD_CLUSTER_ARN` y `BD_SECRET_ARN` (salidas `bd_cluster_arn` y `bd_secret_arn` de Terraform) y `BD_NOMBRE` (`fondos`). Si Aurora está en pausa, espera a que se reactive.
+
 ## Ejecución en AWS Lambda
 
 Cada etapa se empaqueta en su propia imagen Docker y se despliega como una función Lambda (la infraestructura se gestiona con Terraform, ver [Infraestructura](#infraestructura-terraform)):
@@ -243,6 +263,7 @@ Cada etapa se empaqueta en su propia imagen Docker y se despliega como una funci
 | 1. Descarga | `webscrapper/Dockerfile` | `pipeline-fondos-descarga` | `pipeline-fondos-webscrapper:<sha>` |
 | 2. PDF → Markdown | `pdf_markdown/Dockerfile` | `pipeline-fondos-markdown` | `pipeline-fondos-pdf-to-markdown:<sha>` |
 | 3. Extracción | `structured_output/Dockerfile` | `pipeline-fondos-extraccion` | `pipeline-fondos-structured-output:<sha>` |
+| 4. Carga | `carga_bd/Dockerfile` | `pipeline-fondos-carga` | `pipeline-fondos-carga-bd:<sha>` |
 
 Cada carpeta de etapa contiene:
 
@@ -257,6 +278,7 @@ Cada script separa la lógica de la etapa en una función con parámetros normal
 | 1 | `descargar_documentos(bucket, prefijo, fecha, delay)` del script de la gestora | `gestora` (`bestinver` o `azvalor`), `bucket`, `prefijo` (por defecto, la gestora), `fecha` (por defecto, el día de `time` o hoy), `delay`, `time` (hora programada del scheduler) |
 | 2 | `convertir_pdfs(bucket, prefijo, fecha, ficheros, modo_ocr, idioma, sobrescribir, claves)` | `bucket`, `prefijo`, `fecha`, `ficheros` o `claves`, `ocr`, `idioma`, `sobrescribir` |
 | 3 | `extraer_kids(bucket, prefijo, fecha, fondos, todos, claves)` | `bucket`, `prefijo`, `fecha`, `fondos`/`todos` o `claves` |
+| 4 | `cargar_kids(bucket, prefijo, fecha, claves)` | `bucket`, `prefijo`, `fecha`, `claves` |
 
 Los valores por defecto son los mismos que en la línea de comandos. Ejemplos:
 
@@ -284,13 +306,13 @@ El schedule `descarga-bestinver-fondos` de **EventBridge Scheduler** (`cron(0 9 
 {"time": "<aws.scheduler.scheduled-time>", "prefijo": "bestinver"}
 ```
 
-La Lambda `pipeline-fondos-descarga` sirve para todas las gestoras: la clave `gestora` del evento elige el scraper (si falta, se usa `prefijo` cuando es una gestora conocida y, si no, `bestinver`; una gestora desconocida da `ValueError`). Por eso el Input anterior, que solo trae `prefijo`, descarga Bestinver. Cada invocación descarga **una sola gestora**, porque las etapas 2 y 3 trabajan sobre un único `prefijo`: para programar otra gestora hace falta **otro schedule** con su propio Input (en Terraform todavía solo existe el de Bestinver), por ejemplo:
+La Lambda `pipeline-fondos-descarga` sirve para todas las gestoras: la clave `gestora` del evento elige el scraper (si falta, se usa `prefijo` cuando es una gestora conocida y, si no, `bestinver`; una gestora desconocida da `ValueError`). Por eso el Input anterior, que solo trae `prefijo`, descarga Bestinver. Cada invocación descarga **una sola gestora**, porque las etapas 2 y 3 trabajan sobre un único `prefijo`: para programar otra gestora hace falta **otro schedule** con su propio Input. Se añade en la variable `gestoras_adicionales` (gestora y expresión). Ahora incluye Azvalor, el día 15 a las 9:30 (`descarga-azvalor-fondos`), con este Input:
 
 ```json
 {"time": "<aws.scheduler.scheduled-time>", "gestora": "azvalor"}
 ```
 
-Scheduler sustituye `<aws.scheduler.scheduled-time>` por la hora programada (ISO 8601 en UTC) y el handler de la etapa 1 toma la carpeta de fecha del **día UTC de esa hora**, no del reloj: si el scheduler reintenta, escribe en la misma carpeta. Si el evento trae `fecha`, manda `fecha`. La expresión, la zona horaria y la gestora son variables de Terraform (`programacion`, `zona_horaria`, `gestora`).
+Scheduler sustituye `<aws.scheduler.scheduled-time>` por la hora programada (ISO 8601 en UTC) y el handler de la etapa 1 toma la carpeta de fecha del **día UTC de esa hora**, no del reloj: si el scheduler reintenta, escribe en la misma carpeta. Si el evento trae `fecha`, manda `fecha`. La expresión, la zona horaria y las gestoras son variables de Terraform (`programacion`, `zona_horaria`, `gestora` y `gestoras_adicionales`).
 
 El handler de la etapa 1 también acepta el evento de una regla programada de EventBridge (`"detail-type": "Scheduled Event"`, con `time`): sus parámetros, si los hay, van en `detail`.
 
@@ -301,16 +323,17 @@ La salida de cada etapa es un evento válido para la siguiente: con `claves`, la
 En AWS las encadena la máquina de estados **`pipeline-fondos`** (Step Functions con JSONata, definida en [`terraform/step_functions.tf`](terraform/step_functions.tf)):
 
 ```
-Descarga ──> Markdown (Map: una invocación por PDF, hasta 5 a la vez) ──> Extraccion
+Descarga ──> Markdown (Map: una invocación por PDF, hasta 5 a la vez) ──> Extraccion ──> Carga
 ```
 
 - `Descarga` invoca la etapa 1 con la entrada de la ejecución.
 - `Markdown` recorre las `claves` de la etapa 1 e invoca la etapa 2 con **un PDF por invocación** (así ninguna se acerca al límite de 15 minutos de Lambda por el OCR). Después junta las `claves` y los `fallos` de todas en un único evento.
 - `Extraccion` invoca la etapa 3 con ese evento.
+- `Carga` invoca la etapa 4 con los JSON extraídos. Los `fallos` de la salida final son solo los de la carga; los de las demás etapas se ven en la salida de cada una.
 
 Cada tarea reintenta los errores transitorios del servicio Lambda; un `ErrorEtapa` o cualquier otro error del código hace fallar la ejecución. Para lanzarla a mano: consola de Step Functions → *Start execution* con, por ejemplo, `{"fecha": "20261119", "prefijo": "bestinver"}`.
 
-Para lanzar todas las gestoras en una sola ejecución, un estado `Map` sobre `["bestinver", "azvalor"]` podría ejecutar en cada rama las tres tareas, con `{"gestora": <elemento>}` como entrada de la etapa 1 (no está implementado en `step_functions.tf`).
+Para lanzar todas las gestoras en una sola ejecución, un estado `Map` sobre `["bestinver", "azvalor"]` podría ejecutar en cada rama las cuatro tareas, con `{"gestora": <elemento>}` como entrada de la etapa 1 (no está implementado en `step_functions.tf`).
 
 Los fallos de documentos sueltos no hacen fallar la invocación (el detalle queda en el resumen y en CloudWatch Logs). Un error que impide ejecutar la etapa sí la hace fallar: `ErrorEtapa` (bucket inaccesible, no hay carpeta de fecha o nada que procesar) o `ValueError` (fecha o modo de OCR no válidos). Por consola, esos mismos errores se muestran y el script termina con código 1.
 
@@ -323,20 +346,21 @@ Toda la infraestructura de AWS (región `eu-west-3`) se define con Terraform en 
 | `etapas.tf` | Lista de etapas: carpeta, repositorio ECR, función Lambda, memoria, timeout y carpetas del bucket que lee y escribe. |
 | `s3.tf` | Bucket `pipeline-fondos-datos-336154067472` (con `prevent_destroy`) y su bloqueo de acceso público. |
 | `ecr.tf` | Un repositorio ECR por etapa, con política de ciclo de vida (se conservan las 10 últimas imágenes). |
-| `lambda.tf` | Las tres funciones Lambda de tipo imagen y sus grupos de logs (retención de 30 días). |
-| `iam.tf` | Un rol por Lambda con permisos mínimos: `s3:ListBucket` en el bucket, lectura de la carpeta de la etapa anterior, lectura/escritura de la suya y, en la etapa 3, `bedrock:InvokeModel`. |
+| `aurora.tf` | Aurora PostgreSQL Serverless v2 (se pausa cuando no se usa), con Data API, contraseña en Secrets Manager y sin acceso por red. |
+| `lambda.tf` | Las cuatro funciones Lambda de tipo imagen y sus grupos de logs (retención de 30 días). |
+| `iam.tf` | Un rol por Lambda con permisos mínimos: `s3:ListBucket` en el bucket, lectura de la carpeta de la etapa anterior, lectura/escritura de la suya en la etapa 3, `bedrock:InvokeModel`; la etapa 4 solo lee del bucket y usa la Data API y el secreto de la base de datos. |
 | `step_functions.tf` | Máquina de estados `pipeline-fondos` y su rol. |
-| `scheduler.tf` | Schedule mensual que lanza la máquina de estados, y su rol. |
+| `scheduler.tf` | Schedules mensuales (uno por gestora) que lanzan la máquina de estados, y su rol. |
 | `despliegue.tf` | Política `pipeline-fondos-despliegue`, asociada al rol `miax-github-deploy-fondos` de GitHub Actions, con los permisos para aplicar este Terraform. |
 | `variables.tf`, `outputs.tf` | Variables (región, bucket, programación, paralelismo de la etapa 2, retención de logs...) y salidas. |
 
 Terraform crea el bucket de datos y los demás recursos del pipeline. El bucket de estado, el proveedor OIDC de GitHub (compartido con otros proyectos) y el rol `miax-github-deploy-fondos` (exclusivo de este) se crean fuera de Terraform, que solo asocia al rol la política de despliegue.
 
-Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15 min (por invocación se convierte un PDF); extracción 512 MB y 15 min.
+Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15 min (por invocación se convierte un PDF); extracción 512 MB y 15 min; carga 256 MB y 5 min.
 
 ### Etiquetas de imagen
 
-Cada imagen se etiqueta con el **SHA del último commit que cambió la carpeta de la etapa o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las tres. Solo cuenta lo que está commiteado.
+Cada imagen se etiqueta con el **SHA del último commit que cambió la carpeta de la etapa o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las cuatro. Solo cuenta lo que está commiteado.
 
 ### Uso en local
 
@@ -371,4 +395,5 @@ Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapa
 - [x] Extraer información de los KID descargados (PDF → Markdown → datos estructurados).
 - [x] Leer los PDF de S3 y guardar los Markdown y los datos extraídos en S3.
 - [x] Añadir una segunda gestora (Azvalor).
+- [x] Cargar los datos en PostgreSQL sin duplicados.
 - [ ] Añadir más gestoras (p. ej. Cobas AM).

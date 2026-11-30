@@ -33,6 +33,16 @@ locals {
       escribe     = "extraction"
       usa_llm     = true
     }
+    carga_bd = {
+      repositorio = "pipeline-fondos-carga-bd"
+      funcion     = "pipeline-fondos-carga"
+      descripcion = "Etapa 4: carga en PostgreSQL los datos de extraction/"
+      memoria     = 256
+      timeout     = 300
+      lee         = ["extraction", "download"] # de download/, el PDF y sus metadatos
+      escribe     = null                       # escribe en la base de datos, no en el bucket
+      usa_llm     = false
+    }
   }
 
   cuenta = data.aws_caller_identity.actual.account_id

@@ -29,6 +29,37 @@ resource "aws_scheduler_schedule" "pipeline" {
   }
 }
 
+# Programación de las demás gestoras (una ejecución del pipeline por gestora)
+resource "aws_scheduler_schedule" "adicional" {
+  for_each = var.gestoras_adicionales
+
+  name                         = "descarga-${each.key}-fondos"
+  group_name                   = "default"
+  description                  = "Lanza el pipeline de fondos de ${each.key} una vez al mes"
+  schedule_expression          = each.value
+  schedule_expression_timezone = var.zona_horaria
+  state                        = "ENABLED"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_sfn_state_machine.pipeline.arn
+    role_arn = aws_iam_role.scheduler.arn
+
+    input = jsonencode({
+      time    = "<aws.scheduler.scheduled-time>"
+      gestora = each.key
+    })
+
+    retry_policy {
+      maximum_event_age_in_seconds = 86400
+      maximum_retry_attempts       = 3
+    }
+  }
+}
+
 data "aws_iam_policy_document" "asumir_scheduler" {
   statement {
     actions = ["sts:AssumeRole"]

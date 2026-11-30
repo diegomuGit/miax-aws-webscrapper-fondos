@@ -105,6 +105,7 @@ def normalizar(texto: str) -> str:
     Se eliminan todos los espacios porque el OCR y el formato Markdown parten a veces las
     palabras (p. ej. «adqui ~~r~~ i ~~r~~»).
     """
+    texto = re.sub(r"<br\s*/?>", " ", texto, flags=re.IGNORECASE)
     texto = re.sub(r"[*_~`#|>]", "", texto)
     return re.sub(r"\s+", "", texto).lower()
 

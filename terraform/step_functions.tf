@@ -1,7 +1,7 @@
-# Máquina de estados que encadena las tres etapas. Cada etapa recibe como entrada el resumen
+# Máquina de estados que encadena las cuatro etapas. Cada etapa recibe como entrada el resumen
 # de la anterior (bucket, prefijo, fecha, claves...).
 #
-#   Descarga ──> Markdown (Map: un PDF por invocación, en paralelo) ──> Extraccion
+#   Descarga ──> Markdown (Map: un PDF por invocación, en paralelo) ──> Extraccion ──> Carga
 #
 # La etapa 2 se reparte en una invocación por PDF para no chocar con el límite de 15 minutos
 # de Lambda (el OCR tarda varios segundos por página); después se juntan las claves de todos
@@ -17,7 +17,7 @@ locals {
   }]
 
   definicion_pipeline = {
-    Comment       = "Pipeline de fondos: descarga -> Markdown -> extraccion de los KID"
+    Comment       = "Pipeline de fondos: descarga -> Markdown -> extraccion de los KID -> carga en PostgreSQL"
     QueryLanguage = "JSONata"
     StartAt       = "Descarga"
     States = {
@@ -70,6 +70,18 @@ locals {
         Resource = "arn:aws:states:::lambda:invoke"
         Arguments = {
           FunctionName = aws_lambda_function.etapa["structured_output"].arn
+          Payload      = "{% $states.input %}"
+        }
+        Output = "{% $states.result.Payload %}"
+        Retry  = local.reintentos_lambda
+        Next   = "Carga"
+      }
+
+      Carga = {
+        Type     = "Task"
+        Resource = "arn:aws:states:::lambda:invoke"
+        Arguments = {
+          FunctionName = aws_lambda_function.etapa["carga_bd"].arn
           Payload      = "{% $states.input %}"
         }
         Output = "{% $states.result.Payload %}"

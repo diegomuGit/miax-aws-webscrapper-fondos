@@ -43,10 +43,31 @@ data "aws_iam_policy_document" "lambda" {
     }
   }
 
-  statement {
-    sid       = "EscribirEtapa"
-    actions   = ["s3:GetObject", "s3:PutObject"]
-    resources = ["${aws_s3_bucket.datos.arn}/${each.value.escribe}/*"]
+  dynamic "statement" {
+    for_each = each.value.escribe != null ? [1] : []
+    content {
+      sid       = "EscribirEtapa"
+      actions   = ["s3:GetObject", "s3:PutObject"]
+      resources = ["${aws_s3_bucket.datos.arn}/${each.value.escribe}/*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = each.key == "carga_bd" ? [1] : []
+    content {
+      sid       = "UsarBaseDatos"
+      actions   = ["rds-data:ExecuteStatement"]
+      resources = [aws_rds_cluster.bd.arn]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = each.key == "carga_bd" ? [1] : []
+    content {
+      sid       = "LeerSecretoBaseDatos"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = [aws_rds_cluster.bd.master_user_secret[0].secret_arn]
+    }
   }
 
   dynamic "statement" {

@@ -106,6 +106,12 @@ def leer(s3, bucket: str, clave: str) -> bytes:
     return s3.get_object(Bucket=bucket, Key=clave)["Body"].read()
 
 
+def leer_con_metadatos(s3, bucket: str, clave: str) -> tuple[bytes, dict[str, str]]:
+    """Contenido de un objeto y sus metadatos (x-amz-meta-*, sin ese prefijo)."""
+    objeto = s3.get_object(Bucket=bucket, Key=clave)
+    return objeto["Body"].read(), objeto["Metadata"]
+
+
 def existe(s3, bucket: str, clave: str) -> bool:
     try:
         s3.head_object(Bucket=bucket, Key=clave)

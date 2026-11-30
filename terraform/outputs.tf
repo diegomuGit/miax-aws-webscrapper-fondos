@@ -17,3 +17,13 @@ output "maquina_estados" {
   description = "ARN de la máquina de estados que encadena las etapas."
   value       = aws_sfn_state_machine.pipeline.arn
 }
+
+output "bd_cluster_arn" {
+  description = "ARN del clúster de Aurora (para la Data API)."
+  value       = aws_rds_cluster.bd.arn
+}
+
+output "bd_secret_arn" {
+  description = "ARN del secreto con las credenciales de la base de datos (no contiene la contraseña)."
+  value       = aws_rds_cluster.bd.master_user_secret[0].secret_arn
+}

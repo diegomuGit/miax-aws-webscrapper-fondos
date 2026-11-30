@@ -73,10 +73,36 @@ data "aws_iam_policy_document" "despliegue" {
     resources = ["arn:aws:states:${var.region}:${local.cuenta}:stateMachine:pipeline-fondos*"]
   }
 
+  # Terraform valida la definición antes de cambiarla; este permiso no admite recursos concretos
+  statement {
+    sid       = "StepFunctionsValidar"
+    actions   = ["states:ValidateStateMachineDefinition"]
+    resources = ["*"]
+  }
+
+  # Consultas de RDS y de la red (solo lectura)
+  statement {
+    sid       = "BaseDatosLeer"
+    actions   = ["rds:Describe*", "rds:ListTagsForResource", "ec2:Describe*"]
+    resources = ["*"]
+  }
+
+  # Cambios en la base de datos. Crearla, borrarla o cambiar su grupo de seguridad se hace en
+  # local. Aquí no se da permiso para leer la contraseña ni para ejecutar SQL.
+  statement {
+    sid     = "BaseDatos"
+    actions = ["rds:ModifyDBCluster", "rds:ModifyDBInstance", "rds:ModifyDBSubnetGroup", "rds:AddTagsToResource", "rds:RemoveTagsFromResource"]
+    resources = [
+      "arn:aws:rds:${var.region}:${local.cuenta}:cluster:pipeline-fondos-*",
+      "arn:aws:rds:${var.region}:${local.cuenta}:db:pipeline-fondos-*",
+      "arn:aws:rds:${var.region}:${local.cuenta}:subgrp:pipeline-fondos-*",
+    ]
+  }
+
   statement {
     sid       = "Scheduler"
     actions   = ["scheduler:*"]
-    resources = ["arn:aws:scheduler:${var.region}:${local.cuenta}:schedule/default/descarga-bestinver-fondos"]
+    resources = ["arn:aws:scheduler:${var.region}:${local.cuenta}:schedule/default/descarga-*-fondos"]
   }
 
   # Roles y políticas del pipeline (todos empiezan por pipeline-fondos-)

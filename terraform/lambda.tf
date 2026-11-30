@@ -11,6 +11,17 @@ resource "aws_lambda_function" "etapa" {
   memory_size   = each.value.memoria
   timeout       = each.value.timeout
 
+  dynamic "environment" {
+    for_each = each.key == "carga_bd" ? [1] : []
+    content {
+      variables = {
+        BD_CLUSTER_ARN = aws_rds_cluster.bd.arn
+        BD_SECRET_ARN  = aws_rds_cluster.bd.master_user_secret[0].secret_arn
+        BD_NOMBRE      = aws_rds_cluster.bd.database_name
+      }
+    }
+  }
+
   logging_config {
     log_format = "Text"
     log_group  = aws_cloudwatch_log_group.etapa[each.key].name

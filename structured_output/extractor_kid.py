@@ -39,10 +39,22 @@ DESCRIPCION_EVIDENCIA = (
     "Vacío (null) si el campo no aparece en el documento."
 )
 
+# Los costes de entrada y salida pueden depender de una condición (antigüedad, fechas, excepciones).
+# Con la frase mínima, a veces solo se copiaba el porcentaje y se perdía la condición.
+DESCRIPCION_EVIDENCIA_COSTE = (
+    "Texto COMPLETO y LITERAL con el que el cuadro de costes explica este coste, copiado exactamente "
+    "como aparece (mismas palabras, números y signos, sin traducir, resumir ni corregir). Copia todas "
+    "las frases seguidas de la explicación, desde la primera hasta la última, con todas sus condiciones, "
+    "plazos, fechas, días exceptuados y excepciones, aunque el porcentaje ya aparezca en la primera "
+    "frase o el texto esté partido en varias líneas o celdas. No termines antes de llegar al importe en "
+    "euros o al coste siguiente, y no los incluyas. Si hay una explicación, no copies solo el título y "
+    "el porcentaje. Vacío (null) si el campo no aparece en el documento."
+)
 
-def evidencia(campo: str) -> Optional[str]:
+
+def evidencia(campo: str, descripcion: str = DESCRIPCION_EVIDENCIA) -> Optional[str]:
     """Campo de evidencia asociado a otro campo extraído."""
-    return Field(None, description=f"Evidencia de '{campo}'. {DESCRIPCION_EVIDENCIA}")
+    return Field(None, description=f"Evidencia de '{campo}'. {descripcion}")
 
 
 class DatosKID(BaseModel):
@@ -91,12 +103,12 @@ class DatosKID(BaseModel):
     costes_entrada_pct: Optional[float] = Field(
         None, description="Costes de entrada, en % (p. ej. 0 si no se cobran)"
     )
-    costes_entrada_pct_evidencia: Optional[str] = evidencia("costes_entrada_pct")
+    costes_entrada_pct_evidencia: Optional[str] = evidencia("costes_entrada_pct", DESCRIPCION_EVIDENCIA_COSTE)
 
     costes_salida_pct: Optional[float] = Field(
         None, description="Costes de salida, en % (p. ej. 0 si no se cobran)"
     )
-    costes_salida_pct_evidencia: Optional[str] = evidencia("costes_salida_pct")
+    costes_salida_pct_evidencia: Optional[str] = evidencia("costes_salida_pct", DESCRIPCION_EVIDENCIA_COSTE)
 
 
 def normalizar(texto: str) -> str:

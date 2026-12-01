@@ -12,15 +12,15 @@ variable "bucket" {
 
 variable "etiquetas_imagen" {
   description = <<-EOT
-    Etiqueta de la imagen de ECR que usa cada etapa (clave = carpeta de la etapa).
+    Etiqueta de la imagen de ECR que usan cada etapa y la API (clave = carpeta con el Dockerfile).
     La genera terraform/etiquetas_imagen.sh: es el SHA del último commit que cambió la carpeta
-    de la etapa o common/, así que solo cambia (y solo se actualiza la Lambda) cuando cambia su código.
+    o common/, así que solo cambia (y solo se actualiza la Lambda) cuando cambia su código.
   EOT
   type        = map(string)
 
   validation {
-    condition     = alltrue([for etapa in keys(local.etapas) : contains(keys(var.etiquetas_imagen), etapa)])
-    error_message = "Falta la etiqueta de imagen de alguna etapa. Genéralas con: bash terraform/etiquetas_imagen.sh > terraform/imagenes.auto.tfvars.json"
+    condition     = alltrue([for carpeta in keys(local.repositorios) : contains(keys(var.etiquetas_imagen), carpeta)])
+    error_message = "Falta la etiqueta de imagen de alguna etapa o de la API. Genéralas con: bash terraform/etiquetas_imagen.sh > terraform/imagenes.auto.tfvars.json"
   }
 }
 
@@ -60,6 +60,12 @@ variable "pdfs_en_paralelo" {
   description = "Número máximo de PDF que la etapa 2 convierte a la vez (invocaciones simultáneas de su Lambda)."
   type        = number
   default     = 5
+}
+
+variable "api_publica" {
+  description = "Si es false, la URL de la API rechaza las peticiones sin firmar (la URL no cambia)."
+  type        = bool
+  default     = true
 }
 
 variable "dias_retencion_logs" {

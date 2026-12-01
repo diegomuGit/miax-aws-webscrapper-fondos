@@ -8,3 +8,6 @@ onnxruntime
 requests
 lxml
 boto3[crt]
+fastapi
+mangum>=0.22
+uvicorn

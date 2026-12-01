@@ -1,5 +1,5 @@
 output "repositorios" {
-  description = "URL del repositorio de ECR de cada etapa (lo usa el workflow para subir las imágenes)."
+  description = "URL del repositorio de ECR de cada etapa y de la API (lo usa el workflow para subir las imágenes)."
   value       = { for etapa, repo in aws_ecr_repository.etapa : etapa => repo.repository_url }
 }
 
@@ -24,6 +24,16 @@ output "bd_cluster_arn" {
 }
 
 output "bd_secret_arn" {
-  description = "ARN del secreto con las credenciales de la base de datos (no contiene la contraseña)."
+  description = "ARN del secreto del administrador de la base de datos (no contiene la contraseña). La API no lo usa."
   value       = aws_rds_cluster.bd.master_user_secret[0].secret_arn
+}
+
+output "bd_lectura_secret_arn" {
+  description = "ARN del secreto del usuario de solo lectura que usa la API (no contiene la contraseña)."
+  value       = aws_secretsmanager_secret.bd_lectura.arn
+}
+
+output "api_url" {
+  description = "URL de la API."
+  value       = aws_lambda_function_url.api.function_url
 }

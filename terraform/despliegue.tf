@@ -99,6 +99,14 @@ data "aws_iam_policy_document" "despliegue" {
     ]
   }
 
+  # Terraform consulta el secreto de lectura en cada plan. No se da permiso para leer la
+  # contraseña (GetSecretValue); crear, cambiar o borrar el secreto se hace en local.
+  statement {
+    sid       = "SecretoLecturaConsultar"
+    actions   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
+    resources = ["arn:aws:secretsmanager:${var.region}:${local.cuenta}:secret:pipeline-fondos-bd-lectura-*"]
+  }
+
   statement {
     sid       = "Scheduler"
     actions   = ["scheduler:*"]

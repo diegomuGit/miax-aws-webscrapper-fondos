@@ -9,6 +9,8 @@ El pipeline tiene cuatro etapas. Las tres primeras guardan sus resultados en **A
 3. Extrae los datos del KID con un LLM y los guarda en JSON.
 4. Carga los datos en PostgreSQL sin duplicar documentos.
 
+Una [**API HTTP**](#api-http) de solo lectura permite consultar los datos.
+
 > [!IMPORTANT]
 > **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos)**, configurado para desplegarse en nuestra cuenta de AWS (`336154067472`, región `eu-west-3`).
 >
@@ -41,13 +43,16 @@ webscrapper/descargar_kids_azvalor.py     # etapa 1: descarga de Azvalor
 pdf_markdown/pdf_a_markdown.py       # etapa 2: PDF -> Markdown
 structured_output/extractor_kid.py   # etapa 3: extracción del KID
 carga_bd/cargar_kids.py              # etapa 4: carga en PostgreSQL
-terraform/                           # infraestructura de AWS (S3, ECR, Lambda, Aurora, Step Functions, Scheduler, IAM)
+api/app.py                           # API HTTP: rutas y respuestas (FastAPI)
+api/consultas.py                     # API HTTP: consultas con la Data API
+scripts/crear_usuario_lectura.py     # crea el usuario de solo lectura de la API (se ejecuta a mano)
+terraform/                           # infraestructura de AWS (S3, ECR, Lambda, Aurora, Secrets Manager, Step Functions, Scheduler, IAM)
 .github/workflows/deploy.yaml        # despliegue: imágenes a ECR + terraform apply
 ```
 
 Cada gestora tiene su propio script `descargar_kids_<gestora>.py` con lo que depende de su web (URL, XPath y textos de los enlaces); lo demás está en `webscrapper/scraping.py`.
 
-Todas las etapas importan `common` (cada script añade la raíz del repo al `sys.path`, así que se pueden ejecutar directamente con `python <carpeta>/<script>.py`).
+Todas las etapas (la API no) importan `common` (cada script añade la raíz del repo al `sys.path`, así que se pueden ejecutar directamente con `python <carpeta>/<script>.py`).
 
 ## Instalación
 
@@ -58,7 +63,7 @@ venv\Scripts\activate          # Windows
 pip install -r requirements.txt
 ```
 
-Dependencias principales: `requests` (peticiones HTTP), `lxml` (parseo HTML y XPath), `boto3[crt]` (subida a S3; el extra `crt` es necesario si las credenciales se obtienen con `aws login`), `pymupdf4llm` + `rapidocr` + `onnxruntime` (PDF → Markdown con OCR) y `langchain-aws` (extracción con un LLM en Bedrock).
+Dependencias principales: `requests` (peticiones HTTP), `lxml` (parseo HTML y XPath), `boto3[crt]` (subida a S3; el extra `crt` es necesario si las credenciales se obtienen con `aws login`), `pymupdf4llm` + `rapidocr` + `onnxruntime` (PDF → Markdown con OCR), `langchain-aws` (extracción con un LLM en Bedrock), `fastapi` + `mangum` (API) y `uvicorn` (para probar la API en local).
 
 ### Credenciales de AWS
 
@@ -254,6 +259,52 @@ python carga_bd/cargar_kids.py --prefijo azvalor --fecha 20261129  # una fecha c
 
 Admite también `--bucket` y `--claves`. En local necesita las variables de entorno `BD_CLUSTER_ARN` y `BD_SECRET_ARN` (salidas `bd_cluster_arn` y `bd_secret_arn` de Terraform) y `BD_NOMBRE` (`fondos`). Si Aurora está en pausa, espera a que se reactive.
 
+## API HTTP
+
+Código: [`api/app.py`](api/app.py) (rutas y respuestas) y [`api/consultas.py`](api/consultas.py) (consultas)
+
+API de **solo lectura** con los datos de la vista `kids_actuales`, hecha con **FastAPI** y desplegada en la Lambda `pipeline-fondos-api` con una **Function URL** pública. [Mangum](https://mangum.fastapiexpert.com/) convierte las peticiones de la URL en peticiones de FastAPI. La URL es la salida `api_url` de Terraform y la documentación interactiva está en `/docs`.
+
+| Ruta | Respuesta |
+|---|---|
+| `GET /salud` | Comprueba la Lambda, sin consultar la base de datos. |
+| `GET /fondos` | `{"total": ..., "fondos": [...]}`, con los filtros opcionales `texto` (nombre, clase o ISIN), `fuente`, `sri_min`, `sri_max` y `gastos_max` (excluye los fondos sin ese dato). |
+| `GET /fondos/{isin}` | Un fondo con las evidencias de todos los campos, su verificación, el modelo y el SHA-256 del PDF. |
+
+Las dos rutas de fondos devuelven los campos del KID, la fuente, la URL de origen y la primera y la última descarga. Errores: 404 (no existe el ISIN), 422 (parámetro no válido), 405 (no se admiten escrituras), 500 (error al consultar la base de datos, sin detalles internos) y 503 (la base de datos se está reactivando).
+
+**Costes con condiciones:** algunos costes dependen de una fecha o del tiempo que se mantiene la inversión. Por ejemplo, Azvalor Iberia tiene un 0 % de salida, pero un 3 % si se vende antes de un año. Por eso cada coste va junto al texto del KID del que se ha extraído (`costes_salida_pct` y `costes_salida_pct_evidencia`) y no se puede filtrar por los costes de entrada o salida. Que una verificación sea `false` no significa que el dato sea incorrecto, así que no se oculta ningún fondo.
+
+### Decisiones
+
+- **Function URL en lugar de API Gateway:** Aurora suele tardar unos 15 segundos en reactivarse, y 30 o más si lleva más de un día en pausa. API Gateway HTTP API corta las peticiones a los 30 segundos. Con la Function URL, la API puede reintentar durante unos 60 segundos (la Lambda tiene un límite de 120) y, si no basta, responde 503 con `Retry-After`. Además, la URL no tiene un coste adicional.
+- **La API no es una etapa:** no está en `local.etapas` ni en Step Functions. Solo comparte con las etapas el repositorio de ECR (`local.repositorios`) y las etiquetas de imagen, así que el workflow la construye y despliega sin cambios. No usa `common/`: tiene su propio acceso a la base de datos, con una espera adaptada a una petición HTTP.
+- **Permisos mínimos:** el rol de la Lambda solo puede escribir sus logs, usar la Data API en el clúster y leer el secreto del usuario de solo lectura. No puede leer el bucket ni el secreto del administrador. El SQL es fijo y los valores van como parámetros.
+- **Sin concurrencia reservada:** la cuenta tiene un límite de 10 ejecuciones simultáneas y AWS exige dejar 100 sin reservar. La API comparte ese límite con el pipeline y con las demás Lambdas de la región.
+
+Al ser pública, cualquiera puede llamar a la API y reactivar Aurora, que tiene un coste (con un máximo de 1 ACU). Para cerrar el acceso público, hay que poner `api_publica` en `false` ([`variables.tf`](terraform/variables.tf)) y desplegar: solo se aceptarán peticiones firmadas con permisos de IAM.
+
+### Usuario de solo lectura
+
+La API usa el usuario de PostgreSQL `api_lectura`, que solo puede leer la vista `kids_actuales`. La carga sigue usando el administrador. Con credenciales de administrador de AWS:
+
+1. Terraform crea vacío el secreto `pipeline-fondos-bd-lectura`. La contraseña no pasa por Terraform, así que no queda en su estado.
+2. Con las variables de entorno de la etapa 4 (`BD_SECRET_ARN` es el secreto del administrador), se ejecuta:
+
+   ```bash
+   python scripts/crear_usuario_lectura.py
+   ```
+
+El script genera la contraseña en memoria, crea el usuario con sus permisos y la guarda en el secreto sin mostrarla. A PostgreSQL solo le envía su verificador SCRAM. Si se vuelve a ejecutar, la renueva. También hay que ejecutarlo si se borra la vista, porque se perderían sus permisos (`CREATE OR REPLACE VIEW`, que usa la carga, los conserva).
+
+### Prueba en local
+
+Necesita `BD_CLUSTER_ARN` (salida `bd_cluster_arn`), `BD_SECRET_ARN` (salida **`bd_lectura_secret_arn`**) y `BD_NOMBRE` (`fondos`):
+
+```bash
+python -m uvicorn app:app --app-dir api --port 8000   # http://localhost:8000/docs
+```
+
 ## Ejecución en AWS Lambda
 
 Cada etapa se empaqueta en su propia imagen Docker y se despliega como una función Lambda (la infraestructura se gestiona con Terraform, ver [Infraestructura](#infraestructura-terraform)):
@@ -343,12 +394,13 @@ Toda la infraestructura de AWS (región `eu-west-3`) se define con Terraform en 
 
 | Fichero | Recursos |
 |---|---|
-| `etapas.tf` | Lista de etapas: carpeta, repositorio ECR, función Lambda, memoria, timeout y carpetas del bucket que lee y escribe. |
+| `etapas.tf` | Lista de etapas: carpeta, repositorio ECR, función Lambda, memoria, timeout y carpetas del bucket que lee y escribe. También la lista de repositorios (`local.repositorios`), que incluye el de la API. |
 | `s3.tf` | Bucket `pipeline-fondos-datos-336154067472` (con `prevent_destroy`) y su bloqueo de acceso público. |
-| `ecr.tf` | Un repositorio ECR por etapa, con política de ciclo de vida (se conservan las 10 últimas imágenes). |
+| `ecr.tf` | Un repositorio ECR por etapa y otro para la API, con política de ciclo de vida (se conservan las 10 últimas imágenes). |
 | `aurora.tf` | Aurora PostgreSQL Serverless v2 (se pausa cuando no se usa), con Data API, contraseña en Secrets Manager y sin acceso por red. |
-| `lambda.tf` | Las cuatro funciones Lambda de tipo imagen y sus grupos de logs (retención de 30 días). |
-| `iam.tf` | Un rol por Lambda con permisos mínimos: `s3:ListBucket` en el bucket, lectura de la carpeta de la etapa anterior, lectura/escritura de la suya en la etapa 3, `bedrock:InvokeModel`; la etapa 4 solo lee del bucket y usa la Data API y el secreto de la base de datos. |
+| `api.tf` | API: Lambda, Function URL, rol, grupo de logs y secreto (vacío) del usuario de solo lectura. |
+| `lambda.tf` | Las cuatro funciones Lambda de las etapas, de tipo imagen, y sus grupos de logs (retención de 30 días). |
+| `iam.tf` | Un rol por etapa con permisos mínimos: `s3:ListBucket` en el bucket, lectura de la carpeta de la etapa anterior, lectura/escritura de la suya en la etapa 3, `bedrock:InvokeModel`; la etapa 4 solo lee del bucket y usa la Data API y el secreto de la base de datos. |
 | `step_functions.tf` | Máquina de estados `pipeline-fondos` y su rol. |
 | `scheduler.tf` | Schedules mensuales (uno por gestora) que lanzan la máquina de estados, y su rol. |
 | `despliegue.tf` | Política `pipeline-fondos-despliegue`, asociada al rol `miax-github-deploy-fondos` de GitHub Actions, con los permisos para aplicar este Terraform. |
@@ -356,11 +408,11 @@ Toda la infraestructura de AWS (región `eu-west-3`) se define con Terraform en 
 
 Terraform crea el bucket de datos y los demás recursos del pipeline. El bucket de estado, el proveedor OIDC de GitHub (compartido con otros proyectos) y el rol `miax-github-deploy-fondos` (exclusivo de este) se crean fuera de Terraform, que solo asocia al rol la política de despliegue.
 
-Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15 min (por invocación se convierte un PDF); extracción 512 MB y 15 min; carga 256 MB y 5 min.
+Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15 min (por invocación se convierte un PDF); extracción 512 MB y 15 min; carga 256 MB y 5 min; API 512 MB y 2 min.
 
 ### Etiquetas de imagen
 
-Cada imagen se etiqueta con el **SHA del último commit que cambió la carpeta de la etapa o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las cuatro. Solo cuenta lo que está commiteado.
+Cada imagen (de las etapas y de la API) se etiqueta con el **SHA del último commit que cambió su carpeta o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las cinco (también la de la API, aunque no lo usa). Solo cuenta lo que está commiteado.
 
 ### Uso en local
 
@@ -374,7 +426,7 @@ terraform plan
 terraform apply
 ```
 
-La política `pipeline-fondos-despliegue` (que da al rol `miax-github-deploy-fondos` permisos para leer el estado y gestionar IAM) se crea con el primer `apply` en local; si se cambian sus permisos y el workflow deja de tenerlos, hay que volver a aplicarla en local.
+La política `pipeline-fondos-despliegue` (que da al rol `miax-github-deploy-fondos` permisos para leer el estado y gestionar IAM) se crea con el primer `apply` en local; si se cambian sus permisos y el workflow deja de tenerlos, hay que volver a aplicarla en local. Los permisos que necesite un recurso nuevo se aplican antes del push a `main`. El workflow puede consultar el secreto de la API, pero no leer la contraseña ni crear, cambiar o borrar el secreto: eso se hace en local.
 
 Si se aplica en local con una etiqueta cuya imagen aún no está en ECR, la actualización de la Lambda falla: en el primer despliegue hay que crear antes los repositorios ECR y subir las imágenes a mano; después, basta con hacer push a `main` y dejar que el workflow las construya.
 
@@ -386,7 +438,7 @@ El workflow [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) se 
 2. **Construir** (`construir`): con una matriz con esas etapas, construye cada imagen (desde la raíz del repo, para poder copiar `common/`) y la sube a ECR. Si todas las imágenes ya existen, no se ejecuta.
 3. **Terraform apply** (`aplicar`): `terraform plan` y `apply` de toda la infraestructura. Solo se ejecuta si no ha fallado ninguna imagen.
 
-Por tanto, un cambio en `terraform/` se aplica sin reconstruir imágenes; un cambio en la carpeta de una etapa reconstruye y despliega solo esa etapa; uno en `common/`, todas; y un cambio en otros ficheros (README, `CLAUDE.md`...) termina con un plan sin cambios.
+Por tanto, un cambio en `terraform/` se aplica sin reconstruir imágenes; un cambio en la carpeta de una etapa o en `api/` reconstruye y despliega solo esa imagen; uno en `common/`, todas; y un cambio en otros ficheros (README, `CLAUDE.md`...) termina con un plan sin cambios.
 
 Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapas` (`terraform/etapas.tf`) con la misma clave que la carpeta y un repositorio ECR cuyo nombre empiece por `pipeline-fondos-` (el rol de despliegue solo puede gestionar los repositorios con ese prefijo) y, si se encadena, su estado en `terraform/step_functions.tf`.
 
@@ -396,4 +448,6 @@ Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapa
 - [x] Leer los PDF de S3 y guardar los Markdown y los datos extraídos en S3.
 - [x] Añadir una segunda gestora (Azvalor).
 - [x] Cargar los datos en PostgreSQL sin duplicados.
+- [x] Crear una API HTTP de solo lectura.
+- [ ] Crear la aplicación web, que leerá los datos solo de la API.
 - [ ] Añadir más gestoras (p. ej. Cobas AM).

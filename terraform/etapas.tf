@@ -45,11 +45,12 @@ locals {
     }
   }
 
-  # Repositorios de ECR (clave = carpeta con el Dockerfile): los de las etapas y el de la API, que
-  # no es una etapa del pipeline y se define en api.tf
+  # Repositorios de ECR (clave = carpeta con el Dockerfile): los de las etapas, el de la API
+  # (api.tf) y el de la aplicación web (dashboard.tf), que no son etapas del pipeline
   repositorios = merge(
     { for carpeta, etapa in local.etapas : carpeta => etapa.repositorio },
     { api = "pipeline-fondos-api" },
+    { dashboard = "pipeline-fondos-dashboard" },
   )
 
   cuenta = data.aws_caller_identity.actual.account_id

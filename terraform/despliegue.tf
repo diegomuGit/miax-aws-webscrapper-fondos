@@ -64,7 +64,34 @@ data "aws_iam_policy_document" "despliegue" {
     resources = [
       "arn:aws:logs:${var.region}:${local.cuenta}:log-group:/aws/lambda/pipeline-fondos-*",
       "arn:aws:logs:${var.region}:${local.cuenta}:log-group:/aws/lambda/pipeline-fondos-*:*",
+      "arn:aws:logs:${var.region}:${local.cuenta}:log-group:/ecs/pipeline-fondos-*",
+      "arn:aws:logs:${var.region}:${local.cuenta}:log-group:/ecs/pipeline-fondos-*:*",
     ]
+  }
+
+  # Servicio de la aplicación web. El balanceador y los demás recursos que crea Express Mode los
+  # gestiona el rol de infraestructura, no el de despliegue
+  statement {
+    sid = "EcsDashboard"
+    actions = [
+      "ecs:CreateCluster", "ecs:DescribeClusters",
+      "ecs:CreateExpressGatewayService", "ecs:UpdateExpressGatewayService", "ecs:DeleteExpressGatewayService",
+      "ecs:DescribeExpressGatewayService", "ecs:DescribeServices", "ecs:ListServiceDeployments",
+      "ecs:DescribeServiceDeployments", "ecs:DescribeServiceRevisions", "ecs:RegisterTaskDefinition",
+      "ecs:TagResource", "ecs:UntagResource", "ecs:ListTagsForResource",
+    ]
+    resources = [
+      "arn:aws:ecs:${var.region}:${local.cuenta}:cluster/${aws_ecs_cluster.dashboard.name}",
+      "arn:aws:ecs:${var.region}:${local.cuenta}:service*/${aws_ecs_cluster.dashboard.name}/*",
+      "arn:aws:ecs:${var.region}:${local.cuenta}:task-definition/*pipeline-fondos-dashboard*",
+    ]
+  }
+
+  # La referencia de permisos de AWS los indica como acciones dependientes al crear el servicio
+  statement {
+    sid       = "EcsGateway"
+    actions   = ["ecs:CreateGateway", "ecs:AssociateGatewayWithCluster", "ecs:TagResource"]
+    resources = ["arn:aws:ecs:${var.region}:${local.cuenta}:gateway/*"]
   }
 
   statement {

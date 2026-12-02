@@ -12,15 +12,15 @@ variable "bucket" {
 
 variable "etiquetas_imagen" {
   description = <<-EOT
-    Etiqueta de la imagen de ECR que usan cada etapa y la API (clave = carpeta con el Dockerfile).
+    Etiqueta de la imagen de ECR que usan cada etapa, la API y la aplicación web (clave = carpeta con el Dockerfile).
     La genera terraform/etiquetas_imagen.sh: es el SHA del último commit que cambió la carpeta
-    o common/, así que solo cambia (y solo se actualiza la Lambda) cuando cambia su código.
+    o common/, así que solo cambia (y solo se actualiza esa Lambda o la web) cuando cambia su código.
   EOT
   type        = map(string)
 
   validation {
     condition     = alltrue([for carpeta in keys(local.repositorios) : contains(keys(var.etiquetas_imagen), carpeta)])
-    error_message = "Falta la etiqueta de imagen de alguna etapa o de la API. Genéralas con: bash terraform/etiquetas_imagen.sh > terraform/imagenes.auto.tfvars.json"
+    error_message = "Falta la etiqueta de imagen de alguna etapa, de la API o de la aplicación web. Genéralas con: bash terraform/etiquetas_imagen.sh > terraform/imagenes.auto.tfvars.json"
   }
 }
 
@@ -68,8 +68,14 @@ variable "api_publica" {
   default     = true
 }
 
+variable "dashboard_activo" {
+  description = "Si es false, se borra el servicio de la aplicación web. Al volver a crearlo, su URL puede cambiar."
+  type        = bool
+  default     = true
+}
+
 variable "dias_retencion_logs" {
-  description = "Días que se conservan los logs de las Lambdas y de Step Functions en CloudWatch."
+  description = "Días que se conservan en CloudWatch los logs de las Lambdas, de la aplicación web y de Step Functions."
   type        = number
   default     = 30
 }

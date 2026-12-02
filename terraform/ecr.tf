@@ -1,5 +1,5 @@
-# Un repositorio de ECR por etapa, más el de la API. Todos están en el mismo recurso para que el
-# workflow los cree con un único -target antes de construir las imágenes.
+# Un repositorio de ECR por etapa, más el de la API y el de la aplicación web. Todos están en el
+# mismo recurso para que el workflow los cree con un único -target antes de construir las imágenes.
 resource "aws_ecr_repository" "etapa" {
   for_each = local.repositorios
 

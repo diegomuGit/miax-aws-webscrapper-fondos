@@ -9,7 +9,7 @@ El pipeline tiene cuatro etapas. Las tres primeras guardan sus resultados en **A
 3. Extrae los datos del KID con un LLM y los guarda en JSON.
 4. Carga los datos en PostgreSQL sin duplicar documentos.
 
-Una [**API HTTP**](#api-http) de solo lectura permite consultar los datos.
+Una [**API HTTP**](#api-http) de solo lectura permite consultar los datos y una [**aplicación web**](#aplicación-web) permite explorarlos.
 
 > [!IMPORTANT]
 > **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos)**, configurado para desplegarse en nuestra cuenta de AWS (`336154067472`, región `eu-west-3`).
@@ -45,14 +45,16 @@ structured_output/extractor_kid.py   # etapa 3: extracción del KID
 carga_bd/cargar_kids.py              # etapa 4: carga en PostgreSQL
 api/app.py                           # API HTTP: rutas y respuestas (FastAPI)
 api/consultas.py                     # API HTTP: consultas con la Data API
+dashboard/app.py                     # aplicación web: página (Streamlit)
+dashboard/cliente_api.py             # aplicación web: llamadas a la API
 scripts/crear_usuario_lectura.py     # crea el usuario de solo lectura de la API (se ejecuta a mano)
-terraform/                           # infraestructura de AWS (S3, ECR, Lambda, Aurora, Secrets Manager, Step Functions, Scheduler, IAM)
+terraform/                           # infraestructura de AWS (S3, ECR, Lambda, Aurora, Secrets Manager, ECS, Step Functions, Scheduler, IAM)
 .github/workflows/deploy.yaml        # despliegue: imágenes a ECR + terraform apply
 ```
 
 Cada gestora tiene su propio script `descargar_kids_<gestora>.py` con lo que depende de su web (URL, XPath y textos de los enlaces); lo demás está en `webscrapper/scraping.py`.
 
-Todas las etapas (la API no) importan `common` (cada script añade la raíz del repo al `sys.path`, así que se pueden ejecutar directamente con `python <carpeta>/<script>.py`).
+Todas las etapas (la API y la aplicación web no) importan `common` (cada script añade la raíz del repo al `sys.path`, así que se pueden ejecutar directamente con `python <carpeta>/<script>.py`).
 
 ## Instalación
 
@@ -63,7 +65,7 @@ venv\Scripts\activate          # Windows
 pip install -r requirements.txt
 ```
 
-Dependencias principales: `requests` (peticiones HTTP), `lxml` (parseo HTML y XPath), `boto3[crt]` (subida a S3; el extra `crt` es necesario si las credenciales se obtienen con `aws login`), `pymupdf4llm` + `rapidocr` + `onnxruntime` (PDF → Markdown con OCR), `langchain-aws` (extracción con un LLM en Bedrock), `fastapi` + `mangum` (API) y `uvicorn` (para probar la API en local).
+Dependencias principales: `requests` (peticiones HTTP), `lxml` (parseo HTML y XPath), `boto3[crt]` (subida a S3; el extra `crt` es necesario si las credenciales se obtienen con `aws login`), `pymupdf4llm` + `rapidocr` + `onnxruntime` (PDF → Markdown con OCR), `langchain-aws` (extracción con un LLM en Bedrock), `fastapi` + `mangum` (API), `uvicorn` (para probar la API en local) y `streamlit` (aplicación web).
 
 ### Credenciales de AWS
 
@@ -305,6 +307,45 @@ Necesita `BD_CLUSTER_ARN` (salida `bd_cluster_arn`), `BD_SECRET_ARN` (salida **`
 python -m uvicorn app:app --app-dir api --port 8000   # http://localhost:8000/docs
 ```
 
+## Aplicación web
+
+Código: [`dashboard/app.py`](dashboard/app.py) (página) y [`dashboard/cliente_api.py`](dashboard/cliente_api.py) (llamadas a la API)
+
+Aplicación para explorar los fondos, hecha con **Streamlit** y desplegada con **ECS Express Mode** (Fargate). **Lee los datos solo de la API**: no accede a la base de datos, a S3 ni a Secrets Manager. Su única configuración es la variable de entorno `API_URL`, que Terraform toma de la Function URL de la API. La URL de la aplicación es la salida `dashboard_url`.
+
+La página incluye:
+
+- Un resumen y filtros por texto, fuente, SRI y gastos corrientes.
+- Dos gráficos: los fondos por SRI y fuente, y el SRI frente a los gastos corrientes.
+- Una tabla con los gastos corrientes junto a su evidencia.
+- El detalle de cada fondo, con todos los campos del KID, la fuente, las descargas y el enlace al PDF. Un botón carga las evidencias de todos los campos y su verificación.
+
+**Costes con condiciones:** los costes de entrada y salida solo aparecen en el detalle, junto a su evidencia, así que no se puede filtrar ni ordenar por ellos. Una evidencia podría no incluir todas las condiciones, porque algunas están en otro apartado del KID. Por eso **todos los fondos muestran un aviso general y su URL de origen** (con un enlace, si es `https`), y no se oculta ninguno por su verificación. Los textos extraídos se muestran sin interpretar Markdown ni HTML.
+
+### Decisiones
+
+- **ECS Express Mode:** crea el balanceador, el certificado HTTPS y la URL sin tener que definirlos uno a uno. Streamlit mantiene una conexión WebSocket con cada navegador y guarda las sesiones en memoria, así que necesita un proceso en marcha y no encaja bien en una Lambda. App Runner ya no admite clientes nuevos.
+- **Una sola tarea (0,5 vCPU y 1 GB):** como las sesiones están en memoria, con varias tareas podrían perderse al cambiar de una a otra. A cambio, si la tarea falla, la web no está disponible hasta que ECS la sustituye. Durante un despliegue puede haber dos tareas.
+- **Pocas llamadas a la API:** una llamada a `/fondos` sirve para todos los usuarios durante una hora (los filtros se aplican en memoria). Las evidencias de un fondo solo se piden al pulsar el botón y también se guardan una hora. La comprobación de estado (`/_stcore/health`) no llama a la API, así que no reactiva Aurora.
+- **Errores:** la web espera hasta 130 segundos (la Lambda de la API se corta a los 120) y muestra un mensaje de carga. Los errores (503 con `Retry-After`, 429, tiempo agotado, respuestas que no son JSON...) no se guardan en la caché. Tampoco se repite la petición en la misma sesión hasta que el usuario pulsa **Reintentar**.
+- **Permisos mínimos:** no hay rol de tarea, por lo que el código de la web no tiene permisos de AWS. El rol de ejecución solo descarga su imagen y escribe sus logs. El de infraestructura usa la política de AWS para Express Mode. El contenedor no se ejecuta como root.
+
+### Coste y apagado
+
+La web cuesta **unos 1,83 $ al día**, aunque no tenga visitas. Es una estimación para París, sin impuestos, que suma Fargate, el balanceador y 4 direcciones IPv4 públicas. No incluye el uso del balanceador (LCU), los logs, las alarmas, el tráfico, Aurora ni Lambda.
+
+Para apagarla hay que poner `dashboard_activo` en `false` ([`variables.tf`](terraform/variables.tf)), revisar que el plan solo borre el servicio y desplegar. Después hay que comprobar en AWS que no queden tareas ni un balanceador. No se debe borrar el servicio desde la consola, porque el siguiente despliegue podría volver a crearlo. La API, Aurora y los datos no cambian. Si se vuelve a activar, **la URL puede cambiar**.
+
+### Prueba en local
+
+Se ejecuta desde `dashboard/`, para que Streamlit lea `.streamlit/config.toml`. No necesita credenciales de AWS. En PowerShell, con la URL de la salida `api_url`:
+
+```powershell
+cd dashboard
+$env:API_URL = "https://<url-de-la-api>/"
+python -m streamlit run app.py   # http://localhost:8501
+```
+
 ## Ejecución en AWS Lambda
 
 Cada etapa se empaqueta en su propia imagen Docker y se despliega como una función Lambda (la infraestructura se gestiona con Terraform, ver [Infraestructura](#infraestructura-terraform)):
@@ -394,11 +435,12 @@ Toda la infraestructura de AWS (región `eu-west-3`) se define con Terraform en 
 
 | Fichero | Recursos |
 |---|---|
-| `etapas.tf` | Lista de etapas: carpeta, repositorio ECR, función Lambda, memoria, timeout y carpetas del bucket que lee y escribe. También la lista de repositorios (`local.repositorios`), que incluye el de la API. |
+| `etapas.tf` | Lista de etapas: carpeta, repositorio ECR, función Lambda, memoria, timeout y carpetas del bucket que lee y escribe. También la lista de repositorios (`local.repositorios`), que incluye los de la API y la aplicación web. |
 | `s3.tf` | Bucket `pipeline-fondos-datos-336154067472` (con `prevent_destroy`) y su bloqueo de acceso público. |
-| `ecr.tf` | Un repositorio ECR por etapa y otro para la API, con política de ciclo de vida (se conservan las 10 últimas imágenes). |
+| `ecr.tf` | Un repositorio ECR por etapa, otro para la API y otro para la aplicación web, con política de ciclo de vida (se conservan las 10 últimas imágenes). |
 | `aurora.tf` | Aurora PostgreSQL Serverless v2 (se pausa cuando no se usa), con Data API, contraseña en Secrets Manager y sin acceso por red. |
 | `api.tf` | API: Lambda, Function URL, rol, grupo de logs y secreto (vacío) del usuario de solo lectura. |
+| `dashboard.tf` | Aplicación web: clúster y servicio de ECS Express Mode, roles de ejecución y de infraestructura, y grupo de logs. Express Mode gestiona fuera de Terraform el balanceador, el certificado y los grupos de seguridad. |
 | `lambda.tf` | Las cuatro funciones Lambda de las etapas, de tipo imagen, y sus grupos de logs (retención de 30 días). |
 | `iam.tf` | Un rol por etapa con permisos mínimos: `s3:ListBucket` en el bucket, lectura de la carpeta de la etapa anterior, lectura/escritura de la suya en la etapa 3, `bedrock:InvokeModel`; la etapa 4 solo lee del bucket y usa la Data API y el secreto de la base de datos. |
 | `step_functions.tf` | Máquina de estados `pipeline-fondos` y su rol. |
@@ -412,7 +454,7 @@ Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15
 
 ### Etiquetas de imagen
 
-Cada imagen (de las etapas y de la API) se etiqueta con el **SHA del último commit que cambió su carpeta o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las cinco (también la de la API, aunque no lo usa). Solo cuenta lo que está commiteado.
+Cada imagen (de las etapas, de la API y de la aplicación web) se etiqueta con el **SHA del último commit que cambió su carpeta o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las seis (también las de la API y la web, aunque no lo usan). Solo cuenta lo que está commiteado.
 
 ### Uso en local
 
@@ -428,6 +470,8 @@ terraform apply
 
 La política `pipeline-fondos-despliegue` (que da al rol `miax-github-deploy-fondos` permisos para leer el estado y gestionar IAM) se crea con el primer `apply` en local; si se cambian sus permisos y el workflow deja de tenerlos, hay que volver a aplicarla en local. Los permisos que necesite un recurso nuevo se aplican antes del push a `main`. El workflow puede consultar el secreto de la API, pero no leer la contraseña ni crear, cambiar o borrar el secreto: eso se hace en local.
 
+Para la aplicación web, antes del primer push se aplican en local la política de despliegue, el clúster de ECS y los dos roles con sus permisos. El workflow crea el repositorio, la imagen, el grupo de logs y el servicio. El primer despliegue puede tardar bastante más que los de las Lambdas, porque espera a que el servicio esté estable.
+
 Si se aplica en local con una etiqueta cuya imagen aún no está en ECR, la actualización de la Lambda falla: en el primer despliegue hay que crear antes los repositorios ECR y subir las imágenes a mano; después, basta con hacer push a `main` y dejar que el workflow las construya.
 
 ### Despliegue (GitHub Actions)
@@ -438,7 +482,7 @@ El workflow [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) se 
 2. **Construir** (`construir`): con una matriz con esas etapas, construye cada imagen (desde la raíz del repo, para poder copiar `common/`) y la sube a ECR. Si todas las imágenes ya existen, no se ejecuta.
 3. **Terraform apply** (`aplicar`): `terraform plan` y `apply` de toda la infraestructura. Solo se ejecuta si no ha fallado ninguna imagen.
 
-Por tanto, un cambio en `terraform/` se aplica sin reconstruir imágenes; un cambio en la carpeta de una etapa o en `api/` reconstruye y despliega solo esa imagen; uno en `common/`, todas; y un cambio en otros ficheros (README, `CLAUDE.md`...) termina con un plan sin cambios.
+Por tanto, un cambio en `terraform/` se aplica sin reconstruir imágenes; un cambio en la carpeta de una etapa, en `api/` o en `dashboard/` reconstruye y despliega solo esa imagen; uno en `common/`, todas; y un cambio en otros ficheros (README, `CLAUDE.md`...) termina con un plan sin cambios.
 
 Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapas` (`terraform/etapas.tf`) con la misma clave que la carpeta y un repositorio ECR cuyo nombre empiece por `pipeline-fondos-` (el rol de despliegue solo puede gestionar los repositorios con ese prefijo) y, si se encadena, su estado en `terraform/step_functions.tf`.
 
@@ -449,5 +493,5 @@ Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapa
 - [x] Añadir una segunda gestora (Azvalor).
 - [x] Cargar los datos en PostgreSQL sin duplicados.
 - [x] Crear una API HTTP de solo lectura.
-- [ ] Crear la aplicación web, que leerá los datos solo de la API.
+- [x] Crear la aplicación web, que lee los datos solo de la API.
 - [ ] Añadir más gestoras (p. ej. Cobas AM).

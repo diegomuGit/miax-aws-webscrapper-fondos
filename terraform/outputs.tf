@@ -1,5 +1,5 @@
 output "repositorios" {
-  description = "URL del repositorio de ECR de cada etapa y de la API (lo usa el workflow para subir las imágenes)."
+  description = "URL del repositorio de ECR de cada etapa, de la API y de la aplicación web (lo usa el workflow para subir las imágenes)."
   value       = { for etapa, repo in aws_ecr_repository.etapa : etapa => repo.repository_url }
 }
 
@@ -36,4 +36,12 @@ output "bd_lectura_secret_arn" {
 output "api_url" {
   description = "URL de la API."
   value       = aws_lambda_function_url.api.function_url
+}
+
+output "dashboard_url" {
+  description = "URL pública de la aplicación web (null si dashboard_activo es false)."
+  value = try([
+    for ruta in flatten(aws_ecs_express_gateway_service.dashboard[*].ingress_paths) :
+    ruta.endpoint if ruta.access_type == "PUBLIC"
+  ][0], null)
 }

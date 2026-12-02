@@ -11,3 +11,4 @@ boto3[crt]
 fastapi
 mangum>=0.22
 uvicorn
+streamlit==1.67.0

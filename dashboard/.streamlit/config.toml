@@ -1,0 +1,14 @@
+# Streamlit lee este fichero al ejecutarse desde esta carpeta (dashboard/ en local, /app en la imagen)
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# Los errores inesperados solo se ven completos en los logs
+showErrorDetails = "none"
+toolbarMode = "viewer"
+
+[theme]
+base = "light"

@@ -11,6 +11,13 @@ El pipeline tiene cuatro etapas. Las tres primeras guardan sus resultados en **A
 
 Una [**API HTTP**](#api-http) de solo lectura permite consultar los datos y una [**aplicación web**](#aplicación-web) permite explorarlos.
 
+| | URL |
+|---|---|
+| **Aplicación web** | https://pi-134288de5955416c9cf76d3d45b43d88.ecs.eu-west-3.on.aws |
+| **API** (documentación en `/docs`) | https://h2fqmxkeellxlbij3ulhwzwfou0tzyvs.lambda-url.eu-west-3.on.aws/ |
+
+La base de datos se pausa cuando no se usa, así que la primera consulta puede tardar hasta un par de minutos. Las URL son las salidas `dashboard_url` y `api_url` de Terraform. La de la web la genera AWS y puede cambiar si se vuelve a crear el servicio.
+
 > [!IMPORTANT]
 > **Este repositorio es un fork de [`Ardark27/pipeline-fondos`](https://github.com/Ardark27/pipeline-fondos)**, configurado para desplegarse en nuestra cuenta de AWS (`336154067472`, región `eu-west-3`).
 >
@@ -55,6 +62,72 @@ terraform/                           # infraestructura de AWS (S3, ECR, Lambda, 
 Cada gestora tiene su propio script `descargar_kids_<gestora>.py` con lo que depende de su web (URL, XPath y textos de los enlaces); lo demás está en `webscrapper/scraping.py`.
 
 Todas las etapas (la API y la aplicación web no) importan `common` (cada script añade la raíz del repo al `sys.path`, así que se pueden ejecutar directamente con `python <carpeta>/<script>.py`).
+
+## Arquitectura
+
+```mermaid
+flowchart TB
+    webs["Webs de Bestinver y Azvalor"]
+    programacion["EventBridge Scheduler<br/>día 15 de cada mes"]
+    s3[("Amazon S3<br/>download/ markdown/ extraction/")]
+    bedrock["Amazon Bedrock<br/>salida estructurada"]
+    bd[("Aurora PostgreSQL Serverless v2<br/>tabla kids y vista kids_actuales")]
+    api["API: FastAPI en Lambda<br/>Function URL"]
+    web["Aplicación web: Streamlit<br/>ECS Express Mode"]
+    usuario(("Usuario"))
+
+    subgraph sfn["Step Functions: pipeline-fondos (una Lambda por etapa)"]
+        direction LR
+        e1["1. Descarga"] --> e2["2. PDF a Markdown<br/>un PDF por invocación"] --> e3["3. Extracción"] --> e4["4. Carga"]
+    end
+
+    programacion --> e1
+    webs -- PDF --> e1
+    sfn <-- "PDF, Markdown y JSON" --> s3
+    e3 <--> bedrock
+    e4 -- "Data API" --> bd
+    bd -- "solo lectura" --> api
+    api --> web
+    usuario --> web
+    usuario --> api
+```
+
+1. **Captura:** una Lambda por invocación descarga, con `requests` y `lxml`, el KID y la ficha de cada fondo de una gestora. Los guarda en S3 con su URL de origen y la fecha de descarga.
+2. **Conversión:** cada PDF se convierte a Markdown con PyMuPDF (`pymupdf4llm`), con OCR solo en las páginas que lo necesitan.
+3. **Extracción:** un modelo de Bedrock (`global.moonshotai.kimi-k3.1`, con la Converse API) devuelve los campos del Anexo A con un esquema JSON (Pydantic). Cada campo lleva su **evidencia**, el texto del KID del que sale, y el código comprueba que esa evidencia aparece en el documento.
+4. **Carga:** los datos se guardan en Aurora PostgreSQL con la RDS Data API, usando el SHA-256 del PDF como clave para no duplicar documentos.
+5. **Consulta:** la API lee la vista `kids_actuales` con un usuario de solo lectura, y la aplicación web lee los datos solo de la API.
+
+Toda la infraestructura se define con **Terraform** y se despliega con **GitHub Actions** (OIDC, sin claves de AWS en el repositorio), en la región `eu-west-3`.
+
+## Requisitos del enunciado
+
+| Requisito | Cómo se cumple |
+|---|---|
+| Al menos 2 fuentes y 15 documentos, con su origen y fecha de descarga | Bestinver y Azvalor: 27 KID (22 y 5), además de sus fichas. Cada PDF guarda en S3 su URL de origen y la fecha de descarga, y la base de datos, la primera y la última descarga. |
+| PDF en Amazon S3 | Bucket `pipeline-fondos-datos-336154067472`, sin acceso público. |
+| Extracción con Bedrock y salidas estructuradas | Etapa 3: `with_structured_output(..., method="json_schema")` de `langchain-aws` sobre la Converse API, con el modelo Pydantic `DatosKID` (campos del Anexo A y una evidencia para cada uno). |
+| PostgreSQL en AWS sin duplicados | Aurora PostgreSQL Serverless v2. La clave es el SHA-256 del PDF: procesar otra vez el mismo documento actualiza su fila. |
+| API HTTP | FastAPI en Lambda con Function URL: `/fondos` (con filtros) y `/fondos/{isin}`. |
+| Aplicación web | Streamlit en ECS Express Mode, con filtros, gráficos, tabla y detalle de cada fondo. |
+| Infraestructura como código | Terraform (estado en S3) y GitHub Actions con OIDC. Cada push a `main` construye las imágenes que han cambiado y aplica Terraform. |
+| Sin credenciales en el repositorio | Las contraseñas de la base de datos están en Secrets Manager, y GitHub usa OIDC en lugar de claves. |
+| Datos accesibles solo por la API y la aplicación | El bucket bloquea el acceso público y Aurora no acepta conexiones de red: solo la Data API. |
+
+## Decisiones principales
+
+| Tema | Decisión | Motivo | Detalle |
+|---|---|---|---|
+| Captura | `requests` + `lxml` con XPath y un selector de respaldo | Las webs son HTML estático, así que no hace falta un navegador | [Etapa 1](#etapa-1-descarga-de-documentos-de-bestinver) |
+| Conversión | PyMuPDF con OCR solo donde hace falta | Conserva las tablas de costes en Markdown y no necesita programas del sistema | [Etapa 2](#etapa-2-transformación-de-pdf-a-markdown) |
+| Extracción | Salida estructurada con una evidencia por campo y su verificación | Permite comprobar cada dato en el KID. Que la evidencia aparezca no garantiza que esté completa | [Etapa 3](#etapa-3-extracción-de-datos-del-kid) |
+| Base de datos | Aurora Serverless v2 con pausa automática y Data API | No tiene coste de cómputo mientras está en pausa y no hace falta una VPC para conectarse | [Etapa 4](#etapa-4-carga-en-postgresql) |
+| Duplicados | Clave: SHA-256 del PDF | No depende de lo que extraiga el modelo y conserva las versiones de cada KID | [Etapa 4](#etapa-4-carga-en-postgresql) |
+| Orquestación | Step Functions y EventBridge Scheduler | Encadena las etapas y procesa los PDF en paralelo, sin acercarse al límite de 15 minutos de Lambda | [Encadenamiento](#encadenamiento-de-etapas) |
+| API | Lambda con Function URL en lugar de API Gateway | API Gateway corta a los 30 s, y reactivar Aurora puede tardar más | [API HTTP](#api-http) |
+| Costes con condiciones | Cada coste va con su evidencia y no se filtra por costes de entrada o salida | Un porcentaje puede depender de una fecha o de un plazo | [API HTTP](#api-http) |
+| Aplicación web | Streamlit en ECS Express Mode, con una tarea y sin permisos de AWS | Streamlit necesita un proceso en marcha (WebSocket). Express crea el balanceador y el HTTPS | [Aplicación web](#aplicación-web) |
+| Despliegue | Etiqueta de imagen = SHA del último commit que cambió su carpeta | Solo se reconstruye y actualiza lo que ha cambiado | [Etiquetas de imagen](#etiquetas-de-imagen) |
 
 ## Instalación
 
@@ -456,6 +529,19 @@ Memoria y timeout de cada Lambda: descarga 256 MB y 5 min; Markdown 3008 MB y 15
 
 Cada imagen (de las etapas, de la API y de la aplicación web) se etiqueta con el **SHA del último commit que cambió su carpeta o `common/`**. Lo calcula [`terraform/etiquetas_imagen.sh`](terraform/etiquetas_imagen.sh), que genera la variable `etiquetas_imagen` en `terraform/imagenes.auto.tfvars.json` (no se versiona). Así, si solo cambia `pdf_markdown/`, solo cambia la etiqueta de esa etapa y Terraform solo actualiza esa Lambda; un cambio en `common/` cambia las seis (también las de la API y la web, aunque no lo usan). Solo cuenta lo que está commiteado.
 
+### Desplegar desde cero
+
+Resumen del orden. Los detalles están en los apartados siguientes y en el de cada pieza.
+
+1. **Fuera de Terraform:** crear el bucket del estado, el proveedor OIDC de GitHub (si la cuenta no lo tiene) y un rol que GitHub Actions pueda asumir desde la rama `main` del repositorio. Poner esos nombres y la cuenta en [`versions.tf`](terraform/versions.tf), [`variables.tf`](terraform/variables.tf) y [`deploy.yaml`](.github/workflows/deploy.yaml).
+2. **Repositorios e imágenes:** en local, con credenciales de administrador, generar las etiquetas, crear los repositorios de ECR (`terraform apply -target=aws_ecr_repository.etapa`) y construir y subir cada imagen desde la raíz del repo (`docker build --platform linux/amd64 --provenance=false -f <carpeta>/Dockerfile .`).
+3. **Infraestructura:** `terraform apply` en local. Crea, entre otras cosas, la política que necesita el workflow. Aurora y el servicio de la web tardan varios minutos.
+4. **Datos:** lanzar la máquina de Step Functions una vez por gestora, por ejemplo con `{"gestora": "azvalor"}`. Después se ejecuta sola cada mes. La carga crea la tabla `kids` y la vista `kids_actuales`.
+5. **Usuario de la API:** `python scripts/crear_usuario_lectura.py` ([Usuario de solo lectura](#usuario-de-solo-lectura)). Necesita que exista la vista.
+6. **URL:** `terraform output api_url` y `terraform output dashboard_url`.
+
+A partir de ahí, cada push a `main` despliega con GitHub Actions. Si un cambio necesita permisos nuevos, la política de despliegue se aplica antes en local.
+
 ### Uso en local
 
 Desde Git Bash, con credenciales de AWS con permisos de administrador:
@@ -485,6 +571,17 @@ El workflow [`.github/workflows/deploy.yaml`](.github/workflows/deploy.yaml) se 
 Por tanto, un cambio en `terraform/` se aplica sin reconstruir imágenes; un cambio en la carpeta de una etapa, en `api/` o en `dashboard/` reconstruye y despliega solo esa imagen; uno en `common/`, todas; y un cambio en otros ficheros (README, `CLAUDE.md`...) termina con un plan sin cambios.
 
 Para añadir una etapa: su carpeta con `Dockerfile`, una entrada en `local.etapas` (`terraform/etapas.tf`) con la misma clave que la carpeta y un repositorio ECR cuyo nombre empiece por `pipeline-fondos-` (el rol de despliegue solo puede gestionar los repositorios con ese prefijo) y, si se encadena, su estado en `terraform/step_functions.tf`.
+
+## Limitaciones conocidas
+
+- **Evidencias incompletas:** la verificación solo comprueba que el texto de la evidencia aparece en el KID, no que incluya todas las condiciones. El 1/12/2026 faltaba en dos fondos de Azvalor la comisión del 3 % por reembolsar antes de un año. Se corrigió pidiendo al modelo todo el texto de cada coste (commit `5edb0fb`) y volviendo a extraer Azvalor, pero no se puede garantizar que no vuelva a pasar. Además, algunas excepciones están en otro apartado del KID. Por eso la web avisa en todos los fondos y enlaza al PDF.
+- **Sin revisión manual de cada dato:** no se ha comparado cada valor extraído con su PDF.
+- **Primera consulta lenta:** Aurora se pausa a los 5 minutos sin uso y tarda en reactivarse. La API responde 503 si no lo consigue en unos 60 segundos.
+- **Acceso público:** cualquiera puede llamar a la API o abrir la web y reactivar Aurora, que tiene un coste (como máximo 1 ACU). La API se puede cerrar con `api_publica = false`.
+- **Concurrencia:** la cuenta admite 10 ejecuciones de Lambda a la vez, compartidas por el pipeline y la API.
+- **Aplicación web:** usa una sola tarea, así que no está disponible mientras ECS la sustituye si falla. Cuesta unos 1,83 $ al día aunque no tenga visitas ([Coste y apagado](#coste-y-apagado)).
+- **Posible error sin comprobar:** si una gestora publica un PDF nuevo y se vuelve a ejecutar el mismo día, la etapa 2 conserva el Markdown anterior (salvo con `--sobrescribir`), pero la etapa 4 calcula el SHA-256 del PDF nuevo. Se ha deducido del código, no se ha reproducido.
+- **Sin pruebas automáticas** en el repositorio ni en el workflow.
 
 ## Próximas etapas
 

@@ -16,6 +16,9 @@ Una [**API HTTP**](#api-http) de solo lectura permite consultar los datos y una 
 | **Aplicación web** | https://pi-134288de5955416c9cf76d3d45b43d88.ecs.eu-west-3.on.aws |
 | **API** (documentación en `/docs`) | https://h2fqmxkeellxlbij3ulhwzwfou0tzyvs.lambda-url.eu-west-3.on.aws/ |
 
+> [!WARNING]
+> **La infraestructura de AWS se dio de baja el 3/12/2026**, después de la presentación, así que estas URL ya no responden. Para volver a desplegarla, ver [Retomar tras la baja](#retomar-tras-la-baja).
+
 La base de datos se pausa cuando no se usa, así que la primera consulta puede tardar hasta un par de minutos. Las URL son las salidas `dashboard_url` y `api_url` de Terraform. La de la web la genera AWS y puede cambiar si se vuelve a crear el servicio.
 
 > [!IMPORTANT]
@@ -541,6 +544,26 @@ Resumen del orden. Los detalles están en los apartados siguientes y en el de ca
 6. **URL:** `terraform output api_url` y `terraform output dashboard_url`.
 
 A partir de ahí, cada push a `main` despliega con GitHub Actions. Si un cambio necesita permisos nuevos, la política de despliegue se aplica antes en local.
+
+### Retomar tras la baja
+
+El 3/12/2026 se borró con `terraform destroy` todo lo que gestiona Terraform (61 recursos), **datos incluidos** (bucket de datos y Aurora). Antes se quitaron en local, sin commitear, las protecciones que lo impiden: `deletion_protection` de Aurora, `prevent_destroy` del bucket, `force_delete` de ECR y los 30 días de recuperación del secreto. El código del repositorio las conserva, así que un despliegue nuevo vuelve a crearlas.
+
+Situación después de la baja:
+
+- **Siguen existiendo**, sin coste apreciable: el bucket del estado (con el estado vacío), el rol `miax-github-deploy-fondos` (sin la política `pipeline-fondos-despliegue`) y el proveedor OIDC de GitHub.
+- **El workflow `Deploy` está desactivado** en GitHub, para que un push a `main` no vuelva a crear la infraestructura.
+- **Copia del bucket de datos** (180 ficheros: PDF, Markdown y JSON de todas las fechas) en `descargas/copia-bucket-datos/`. Solo existe en local: no se versiona.
+
+Para volver a desplegar:
+
+1. Seguir [Desplegar desde cero](#desplegar-desde-cero) desde el paso 2 (el paso 1 sigue hecho). El paso 3 también recrea la política del rol de despliegue.
+2. Datos, en lugar del paso 4 o además de él:
+   - **Documentos nuevos:** lanzar la máquina de Step Functions una vez por gestora.
+   - **Recuperar el histórico:** subir la copia (`aws s3 sync descargas/copia-bucket-datos s3://pipeline-fondos-datos-336154067472`) y cargar cada carpeta de `extraction/` en orden de fecha con `python carga_bd/cargar_kids.py --prefijo <gestora> --fecha <AAAAMMDD>`.
+3. Crear el usuario de la API (paso 5).
+4. Reactivar el workflow: `gh workflow enable deploy.yaml --repo diegomuGit/miax-aws-webscrapper-fondos`.
+5. Las URL de la API y de la web serán otras: actualizar la tabla del principio con `terraform output`.
 
 ### Uso en local
 
